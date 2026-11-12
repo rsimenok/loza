@@ -125,6 +125,7 @@ struct TorrentListView: View {
                         await viewModel.refresh()
                     }
                 }
+                .id(environment?.pendingTorrentFileName ?? environment?.pendingMagnetURL ?? "default")
             }
             .navigationDestination(for: Int.self) { torrentId in
                 if let torrent = viewModel.torrents.first(where: { $0.id == torrentId }) {

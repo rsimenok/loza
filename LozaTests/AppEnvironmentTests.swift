@@ -79,6 +79,7 @@ final class AppEnvironmentTests: XCTestCase {
         let inboxFile = inboxDir.appendingPathComponent("inbox_test.torrent")
         let sampleData = "d4:infoe".data(using: .utf8)!
         try sampleData.write(to: inboxFile)
+        defer { try? FileManager.default.removeItem(at: inboxFile) }
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: inboxFile.path))
 
@@ -90,6 +91,27 @@ final class AppEnvironmentTests: XCTestCase {
 
         // Verify the temporary file in Inbox was deleted
         XCTAssertFalse(FileManager.default.fileExists(atPath: inboxFile.path))
+    }
+
+    func testHandleOpenURL_withExternalFileContainingInboxInPath_doesNotDeleteOriginalFile() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+        let fakeInboxDir = tempDir.appendingPathComponent("CustomFolder/Documents/Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeInboxDir, withIntermediateDirectories: true)
+        let customFile = fakeInboxDir.appendingPathComponent("user_precious.torrent")
+        let sampleData = "d4:infoe".data(using: .utf8)!
+        try sampleData.write(to: customFile)
+        defer { try? FileManager.default.removeItem(at: fakeInboxDir) }
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: customFile.path))
+
+        environment.handleOpenURL(customFile)
+
+        XCTAssertEqual(environment.pendingTorrentFileData, sampleData)
+        XCTAssertEqual(environment.pendingTorrentFileName, "user_precious.torrent")
+        XCTAssertTrue(environment.showAddTorrentSheet)
+
+        // Verify the external user file is NOT deleted!
+        XCTAssertTrue(FileManager.default.fileExists(atPath: customFile.path), "External user file must not be deleted even if path contains '/Documents/Inbox/'")
     }
 
     func testHandleOpenURL_withEmptyTorrentFile() throws {

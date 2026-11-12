@@ -116,8 +116,13 @@ final class AppEnvironment {
                 self.pendingMagnetURL = nil
                 self.showAddTorrentSheet = true
 
-                if url.path.contains("/Documents/Inbox/") {
-                    try? FileManager.default.removeItem(at: url)
+                // Only clean up if the file is inside this app's own sandbox Documents/Inbox/
+                if let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                    let appInboxURL = documentsURL.appendingPathComponent("Inbox", isDirectory: true).standardizedFileURL
+                    let fileDirURL = url.deletingLastPathComponent().standardizedFileURL
+                    if fileDirURL == appInboxURL {
+                        try? FileManager.default.removeItem(at: url)
+                    }
                 }
             } catch {
                 // Ignore unreadable or corrupted files gracefully

@@ -20,7 +20,7 @@ public struct AddTorrentView: View {
     private let client: TransmissionClientProtocol?
     private let onSuccess: (() -> Void)?
 
-    public init(
+    init(
         initialMagnetOrUrl: String? = nil,
         initialFileData: Data? = nil,
         initialFileName: String? = nil,
@@ -38,7 +38,7 @@ public struct AddTorrentView: View {
         self.onSuccess = onSuccess
     }
 
-    public init(
+    init(
         viewModel: AddTorrentViewModel,
         client: TransmissionClientProtocol? = nil,
         onSuccess: (() -> Void)? = nil
