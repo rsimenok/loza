@@ -52,6 +52,18 @@ final class AddTorrentViewModelTests: XCTestCase {
         XCTAssertTrue(vm.isValid)
     }
 
+    func testInit_withInitialFileData() {
+        let sampleData = Data([0xDE, 0xAD, 0xBE, 0xEF])
+        let vm = AddTorrentViewModel(
+            selectedFileData: sampleData,
+            selectedFileName: "archlinux.torrent"
+        )
+
+        XCTAssertEqual(vm.selectedFileData, sampleData)
+        XCTAssertEqual(vm.selectedFileName, "archlinux.torrent")
+        XCTAssertTrue(vm.isValid)
+    }
+
     // MARK: - Clipboard Paste Tests
 
     func testPasteFromClipboard() async {

@@ -19,6 +19,10 @@ final class AppEnvironment {
 
     /// Pending magnet URL queued from deep linking (e.g. magnet:?xt=...)
     var pendingMagnetURL: String?
+    /// Pending .torrent file data queued from external file opening
+    var pendingTorrentFileData: Data?
+    /// Pending .torrent file name queued from external file opening
+    var pendingTorrentFileName: String?
     /// Flag controlling whether the Add Torrent sheet is presented.
     var showAddTorrentSheet: Bool = false
 
@@ -86,11 +90,38 @@ final class AppEnvironment {
         syncActiveServer()
     }
 
-    /// Handles incoming deep links (e.g. magnet: URLs).
+    /// Handles incoming deep links (e.g. magnet: URLs and .torrent files).
     func handleOpenURL(_ url: URL) {
         if url.scheme?.lowercased() == "magnet" {
             self.pendingMagnetURL = url.absoluteString
+            self.pendingTorrentFileData = nil
+            self.pendingTorrentFileName = nil
             self.showAddTorrentSheet = true
+            return
+        }
+
+        if url.isFileURL && url.pathExtension.lowercased() == "torrent" {
+            let shouldStopAccessing = url.startAccessingSecurityScopedResource()
+            defer {
+                if shouldStopAccessing {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            do {
+                let data = try Data(contentsOf: url)
+                guard !data.isEmpty else { return }
+                self.pendingTorrentFileData = data
+                self.pendingTorrentFileName = url.lastPathComponent
+                self.pendingMagnetURL = nil
+                self.showAddTorrentSheet = true
+
+                if url.path.contains("/Documents/Inbox/") {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            } catch {
+                // Ignore unreadable or corrupted files gracefully
+            }
         }
     }
 }

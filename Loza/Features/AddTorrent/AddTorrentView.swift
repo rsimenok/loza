@@ -22,11 +22,18 @@ public struct AddTorrentView: View {
 
     public init(
         initialMagnetOrUrl: String? = nil,
+        initialFileData: Data? = nil,
+        initialFileName: String? = nil,
         availableServerTags: [String] = [],
         client: TransmissionClientProtocol? = nil,
         onSuccess: (() -> Void)? = nil
     ) {
-        self._viewModel = State(wrappedValue: AddTorrentViewModel(initialMagnetOrUrl: initialMagnetOrUrl, availableServerTags: availableServerTags))
+        self._viewModel = State(wrappedValue: AddTorrentViewModel(
+            initialMagnetOrUrl: initialMagnetOrUrl,
+            selectedFileData: initialFileData,
+            selectedFileName: initialFileName,
+            availableServerTags: availableServerTags
+        ))
         self.client = client
         self.onSuccess = onSuccess
     }

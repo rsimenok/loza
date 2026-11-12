@@ -105,16 +105,22 @@ struct TorrentListView: View {
                     if !newValue {
                         environment?.showAddTorrentSheet = false
                         environment?.pendingMagnetURL = nil
+                        environment?.pendingTorrentFileData = nil
+                        environment?.pendingTorrentFileName = nil
                     }
                 }
             )) {
                 AddTorrentView(
                     initialMagnetOrUrl: environment?.pendingMagnetURL,
+                    initialFileData: environment?.pendingTorrentFileData,
+                    initialFileName: environment?.pendingTorrentFileName,
                     availableServerTags: viewModel.availableTags
                 ) {
                     isPresentingAddTorrent = false
                     environment?.showAddTorrentSheet = false
                     environment?.pendingMagnetURL = nil
+                    environment?.pendingTorrentFileData = nil
+                    environment?.pendingTorrentFileName = nil
                     Task {
                         await viewModel.refresh()
                     }

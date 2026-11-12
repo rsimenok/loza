@@ -579,6 +579,22 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
+### `[TC-ADD-009]` Open `.torrent` File via External App / Finder File Association
+- **Type / Priority:** `Smoke`
+- **Preconditions:** Loza installed on device or macOS; a valid `.torrent` file saved in Files, Downloads, or sent in Mail/Telegram.
+- **Steps:**
+  1. Locate the `.torrent` file in Files (iOS) or Finder (macOS).
+  2. Double-click the file (macOS) or tap "Open in Loza" / tap file in browser download manager (iOS).
+- **Expected Result:**
+  - Loza launches (or comes to foreground).
+  - `AddTorrentView` sheet presents automatically.
+  - The torrent file name is displayed as selected, and the submit button is active.
+  - Submitting successfully dispatches `torrent-add` with base64 `metainfo`.
+  - Closing the sheet clears pending file data from memory.
+  - If a temporary copy was in `Documents/Inbox/`, it is removed.
+
+---
+
 ## 7. In-App Purchases / Tip Jar & Subscriptions (`TC-PUR`)
 
 ### `[TC-PUR-001]` StoreKit 2 Products Loading & Push Navigation from About

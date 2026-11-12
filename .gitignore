@@ -71,6 +71,7 @@ fastlane/.env.*
 # Documentation, specs & AI plans
 docs/
 .agents/
+.superpowers/
 
 # Local previews
 preview.html
