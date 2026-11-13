@@ -27,6 +27,25 @@ struct FilterPopoverViewTests {
         #expect(!viewModel.hasActiveFilters)
     }
 
+    @Test("ViewModel folder toggle updates selection state for filter row")
+    func testFolderToggleUpdatesSelection() {
+        let viewModel = TorrentListViewModel()
+        viewModel.torrents = [
+            Torrent(id: 1, name: "Movie", downloadDir: "/downloads/Фільми"),
+            Torrent(id: 2, name: "Series", downloadDir: "/downloads/Серіали")
+        ]
+
+        #expect(viewModel.availableFolders.map(\.title) == ["Серіали", "Фільми"])
+        #expect(viewModel.selectedFolders.isEmpty)
+
+        viewModel.toggleFolder("/downloads/Фільми")
+        #expect(viewModel.selectedFolders == ["/downloads/Фільми"])
+        #expect(viewModel.hasActiveFilters)
+
+        let view = FilterPopoverView(viewModel: viewModel)
+        #expect(view.body != nil)
+    }
+
     @Test("FilterPopoverView initializes without runtime errors")
     func testFilterPopoverInitialization() {
         let viewModel = TorrentListViewModel()

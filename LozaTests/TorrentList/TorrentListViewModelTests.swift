@@ -256,6 +256,125 @@ final class TorrentListViewModelTests: XCTestCase {
         XCTAssertEqual(vm.filteredTorrents.count, 1)
     }
 
+    func testFolderOptionsNormalizationAndRootHandling() {
+        XCTAssertEqual(TorrentFolderOption.normalize("/downloads/Фільми/"), "/downloads/Фільми")
+        XCTAssertEqual(TorrentFolderOption.normalize("  /downloads/Фільми///  "), "/downloads/Фільми")
+        XCTAssertEqual(TorrentFolderOption.normalize("/"), "/")
+        XCTAssertEqual(TorrentFolderOption.normalize("///"), "/")
+        XCTAssertNil(TorrentFolderOption.normalize(nil))
+        XCTAssertNil(TorrentFolderOption.normalize("   "))
+
+        let torrents = [
+            Torrent(id: 1, name: "Movie A", downloadDir: "/downloads/Фільми"),
+            Torrent(id: 2, name: "Movie B", downloadDir: "/downloads/Фільми/"),
+            Torrent(id: 3, name: "Root File", downloadDir: "/"),
+            Torrent(id: 4, name: "No Dir", downloadDir: nil),
+            Torrent(id: 5, name: "Blank Dir", downloadDir: "   ")
+        ]
+
+        let options = TorrentFolderOption.options(from: torrents)
+        XCTAssertEqual(options, [
+            TorrentFolderOption(path: "/", title: "/"),
+            TorrentFolderOption(path: "/downloads/Фільми", title: "Фільми")
+        ])
+    }
+
+    func testFolderOptionsCollisionDisambiguationAndSorting() {
+        let torrents = [
+            Torrent(id: 1, name: "A", downloadDir: "/mnt/a/shared/Фільми"),
+            Torrent(id: 2, name: "B", downloadDir: "/mnt/b/shared/Фільми"),
+            Torrent(id: 3, name: "C", downloadDir: "/downloads/Серіали"),
+            Torrent(id: 4, name: "D", downloadDir: "/downloads/Фільми/4K")
+        ]
+
+        let options = TorrentFolderOption.options(from: torrents)
+        XCTAssertEqual(options, [
+            TorrentFolderOption(path: "/downloads/Фільми/4K", title: "4K"),
+            TorrentFolderOption(path: "/mnt/a/shared/Фільми", title: "a/shared/Фільми"),
+            TorrentFolderOption(path: "/mnt/b/shared/Фільми", title: "b/shared/Фільми"),
+            TorrentFolderOption(path: "/downloads/Серіали", title: "Серіали")
+        ])
+    }
+
+    func testFilterFoldersSingleMultipleSubfolderAndNil() {
+        let mock = MockTransmissionClient(simulatedDelayNanoseconds: 0)
+        let vm = TorrentListViewModel(client: mock)
+        vm.torrents = [
+            Torrent(id: 1, name: "Alpha Movie", status: .download, downloadDir: "/downloads/Фільми", labels: ["HD"]),
+            Torrent(id: 2, name: "Beta Movie", status: .seed, downloadDir: "/downloads/Фільми/", labels: ["HD"]),
+            Torrent(id: 3, name: "Gamma 4K", status: .download, downloadDir: "/downloads/Фільми/4K", labels: ["HD"]),
+            Torrent(id: 4, name: "Delta Series", status: .download, downloadDir: "/downloads/Серіали", labels: ["TV"]),
+            Torrent(id: 5, name: "Epsilon Nil", status: .download, downloadDir: nil, labels: ["HD"])
+        ]
+
+        XCTAssertEqual(vm.count(forFolder: "/downloads/Фільми"), 2)
+        XCTAssertEqual(vm.count(forFolder: "/downloads/Фільми/4K"), 1)
+        XCTAssertEqual(vm.count(forFolder: "/downloads/Серіали"), 1)
+
+        // Single folder excludes subfolders and nil downloadDir
+        vm.toggleFolder("/downloads/Фільми")
+        XCTAssertTrue(vm.hasActiveFilters)
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [1, 2])
+
+        // Multi-select OR within Folders
+        vm.toggleFolder("/downloads/Серіали")
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [1, 2, 4])
+
+        // Compound AND across Status, Folders, and Tags
+        vm.selectedStatuses = [.downloading]
+        vm.selectedTags = ["HD"]
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [1])
+
+        // Reset clears selectedFolders
+        vm.resetFilters()
+        XCTAssertTrue(vm.selectedFolders.isEmpty)
+        XCTAssertFalse(vm.hasActiveFilters)
+        XCTAssertEqual(vm.filteredTorrents.count, 5)
+    }
+
+    func testPruneStaleFolderFiltersWhenDirectoryDisappears() {
+        let mock = MockTransmissionClient(simulatedDelayNanoseconds: 0)
+        let vm = TorrentListViewModel(client: mock)
+        vm.torrents = [
+            Torrent(id: 1, name: "Movie", downloadDir: "/downloads/Фільми"),
+            Torrent(id: 2, name: "Series", downloadDir: "/downloads/Серіали")
+        ]
+        vm.selectedFolders = ["/downloads/Фільми", "/downloads/Серіали"]
+
+        vm.torrents = [
+            Torrent(id: 2, name: "Series", downloadDir: "/downloads/Серіали")
+        ]
+
+        XCTAssertEqual(vm.selectedFolders, ["/downloads/Серіали"])
+        XCTAssertTrue(vm.hasActiveFilters)
+
+        vm.torrents = []
+        XCTAssertTrue(vm.selectedFolders.isEmpty)
+        XCTAssertFalse(vm.hasActiveFilters)
+    }
+
+    func testPruneSkipsCandidateEvaluationWhenSelectionIsEmpty() {
+        var evaluated = false
+        var emptySelection: Set<String> = []
+
+        TorrentListViewModel.prune(&emptySelection, to: {
+            evaluated = true
+            return ["/downloads/Фільми"]
+        }())
+
+        XCTAssertFalse(evaluated)
+        XCTAssertTrue(emptySelection.isEmpty)
+
+        var activeSelection: Set<String> = ["/downloads/Фільми", "/downloads/Old"]
+        TorrentListViewModel.prune(&activeSelection, to: {
+            evaluated = true
+            return ["/downloads/Фільми"]
+        }())
+
+        XCTAssertTrue(evaluated)
+        XCTAssertEqual(activeSelection, ["/downloads/Фільми"])
+    }
+
     // MARK: - Search Query Tests
 
     func testSearchQueryFiltering() {

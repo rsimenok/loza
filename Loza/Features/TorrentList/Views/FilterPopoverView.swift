@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// Popover presenting multi-select filter criteria across Status, Tags, and Trackers.
+/// Popover presenting multi-select filter criteria across Status, Folders, Tags, and Trackers.
 struct FilterPopoverView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var viewModel: TorrentListViewModel
@@ -21,6 +21,11 @@ struct FilterPopoverView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     statusSection
+
+                    if !viewModel.availableFolders.isEmpty {
+                        Divider()
+                        foldersSection
+                    }
 
                     if !viewModel.availableTags.isEmpty {
                         Divider()
@@ -78,6 +83,24 @@ struct FilterPopoverView: View {
                     isSelected: viewModel.selectedStatuses.contains(category)
                 ) {
                     viewModel.toggleStatus(category)
+                }
+            }
+        }
+    }
+
+    private var foldersSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Folders")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            ForEach(viewModel.availableFolders) { folder in
+                filterRow(
+                    title: folder.title,
+                    count: viewModel.count(forFolder: folder.path),
+                    isSelected: viewModel.selectedFolders.contains(folder.path)
+                ) {
+                    viewModel.toggleFolder(folder.path)
                 }
             }
         }

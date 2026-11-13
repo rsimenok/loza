@@ -24,6 +24,7 @@ final class TorrentListViewModel {
     private(set) var hasLoadedOnce: Bool = false
     var errorMessage: String?
     var selectedStatuses: Set<TorrentStatusCategory> = []
+    var selectedFolders: Set<String> = []
     var selectedTags: Set<String> = []
     var selectedTrackers: Set<String> = []
     var searchQuery: String = ""
@@ -69,7 +70,12 @@ final class TorrentListViewModel {
 
     /// Indicates whether any filter is currently applied.
     var hasActiveFilters: Bool {
-        !selectedStatuses.isEmpty || !selectedTags.isEmpty || !selectedTrackers.isEmpty
+        !selectedStatuses.isEmpty || !selectedFolders.isEmpty || !selectedTags.isEmpty || !selectedTrackers.isEmpty
+    }
+
+    /// Unique, sorted folder options derived from loaded torrents' normalized `downloadDir` values.
+    var availableFolders: [TorrentFolderOption] {
+        TorrentFolderOption.options(from: torrents)
     }
 
     /// Unique, non-empty, sorted tags collected from all loaded torrents.
@@ -90,7 +96,7 @@ final class TorrentListViewModel {
         return Array(Set(allTrackers)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// Filtered list of torrents based on selectedStatuses, selectedTags, selectedTrackers, and searchQuery, sorted by name.
+    /// Filtered list of torrents based on selectedStatuses, selectedFolders, selectedTags, selectedTrackers, and searchQuery, sorted by name.
     var filteredTorrents: [Torrent] {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -98,6 +104,9 @@ final class TorrentListViewModel {
             .filter { torrent in
                 let matchesStatus = selectedStatuses.isEmpty || selectedStatuses.contains { $0.matches(torrent) }
                 guard matchesStatus else { return false }
+
+                let matchesFolder = selectedFolders.isEmpty || (TorrentFolderOption.normalize(torrent.downloadDir).map { selectedFolders.contains($0) } ?? false)
+                guard matchesFolder else { return false }
 
                 let matchesTags = selectedTags.isEmpty || !Set(torrent.labels).isDisjoint(with: selectedTags)
                 guard matchesTags else { return false }
@@ -124,6 +133,11 @@ final class TorrentListViewModel {
         torrents.filter { status.matches($0) }.count
     }
 
+    /// Returns the number of torrents whose normalized `downloadDir` matches the given folder path.
+    func count(forFolder path: String) -> Int {
+        torrents.filter { TorrentFolderOption.normalize($0.downloadDir) == path }.count
+    }
+
     /// Returns the number of torrents containing the given tag.
     func count(forTag tag: String) -> Int {
         torrents.filter { $0.labels.contains(tag) }.count
@@ -138,34 +152,36 @@ final class TorrentListViewModel {
 
     /// Toggles selection of a status category.
     func toggleStatus(_ status: TorrentStatusCategory) {
-        if selectedStatuses.contains(status) {
-            selectedStatuses.remove(status)
-        } else {
-            selectedStatuses.insert(status)
-        }
+        toggle(status, in: &selectedStatuses)
+    }
+
+    /// Toggles selection of a download folder path.
+    func toggleFolder(_ path: String) {
+        toggle(path, in: &selectedFolders)
     }
 
     /// Toggles selection of a tag.
     func toggleTag(_ tag: String) {
-        if selectedTags.contains(tag) {
-            selectedTags.remove(tag)
-        } else {
-            selectedTags.insert(tag)
-        }
+        toggle(tag, in: &selectedTags)
     }
 
     /// Toggles selection of a tracker hostname.
     func toggleTracker(_ tracker: String) {
-        if selectedTrackers.contains(tracker) {
-            selectedTrackers.remove(tracker)
+        toggle(tracker, in: &selectedTrackers)
+    }
+
+    private func toggle<T: Hashable>(_ value: T, in set: inout Set<T>) {
+        if set.contains(value) {
+            set.remove(value)
         } else {
-            selectedTrackers.insert(tracker)
+            set.insert(value)
         }
     }
 
-    /// Resets all status, tag, and tracker filters.
+    /// Resets all status, folder, tag, and tracker filters.
     func resetFilters() {
         selectedStatuses.removeAll()
+        selectedFolders.removeAll()
         selectedTags.removeAll()
         selectedTrackers.removeAll()
     }
@@ -177,16 +193,22 @@ final class TorrentListViewModel {
         }
     }
 
-    /// Removes any selected tags or trackers that no longer exist on any torrent on the server.
+    /// Removes any selected folders, tags, or trackers that no longer exist on any torrent on the server.
     private func pruneStaleFilters() {
-        let validTags = Set(availableTags)
-        if !selectedTags.isEmpty && !selectedTags.isSubset(of: validTags) {
-            selectedTags.formIntersection(validTags)
+        guard !selectedFolders.isEmpty || !selectedTags.isEmpty || !selectedTrackers.isEmpty else {
+            return
         }
 
-        let validTrackers = Set(availableTrackers)
-        if !selectedTrackers.isEmpty && !selectedTrackers.isSubset(of: validTrackers) {
-            selectedTrackers.formIntersection(validTrackers)
+        Self.prune(&selectedFolders, to: Set(torrents.compactMap { TorrentFolderOption.normalize($0.downloadDir) }))
+        Self.prune(&selectedTags, to: Set(availableTags))
+        Self.prune(&selectedTrackers, to: Set(availableTrackers))
+    }
+
+    static func prune<T: Hashable>(_ set: inout Set<T>, to valid: @autoclosure () -> Set<T>) {
+        guard !set.isEmpty else { return }
+        let validSet = valid()
+        if !set.isSubset(of: validSet) {
+            set.formIntersection(validSet)
         }
     }
 

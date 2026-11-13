@@ -182,7 +182,7 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 - **Preconditions:** Connected server with downloading, seeding, paused, and finished torrents.
 - **Steps:**
   1. Observe the filter button in the navigation bar (`line.3.horizontal.decrease`) directly to the left of the `+` button.
-  2. Tap the filter button: verify a popover appears with `Reset Filters`, `Status`, `Tags` (if available), and `Trackers` (if available), where each item displays its title and counter in parentheses flush-left (e.g. `Downloading (0)`, supporting up to 2 lines for long names), followed by a spacer and a dedicated 18pt trailing slot for checkmarks.
+  2. Tap the filter button: verify a popover appears with `Reset Filters`, `Status`, `Folders` (if available), `Tags` (if available), and `Trackers` (if available), where each item displays its title and counter in parentheses flush-left (e.g. `Downloading (0)`, supporting up to 2 lines for long names), followed by a spacer and a dedicated 18pt trailing slot for checkmarks.
   3. Tap `Downloading`: verify a primary checkmark appears on the trailing edge (right side) in the dedicated 18pt slot without shifting the title or counter, and only torrents with status `.downloading` appear while the popover remains open.
   4. Tap `Seeding`: verify both downloading and seeding torrents appear (multi-select OR logic).
   5. Tap `Reset Filters`: verify all filters clear, the filter popover is automatically dismissed, toolbar icon returns to default `line.3.horizontal.decrease`, and all torrents return.
@@ -247,17 +247,17 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
-### `[TC-LST-007]` Multi-Select Compound Filtering (Status, Tags & Trackers)
+### `[TC-LST-007]` Multi-Select Compound Filtering (Status, Folders, Tags & Trackers)
 - **Type / Priority:** `Smoke`
-- **Preconditions:** Active server with torrents having different statuses, tags, and trackers.
+- **Preconditions:** Active server with torrents having different statuses, download directories, tags, and trackers.
 - **Steps:**
   1. Open the filter menu.
   2. Check a status (e.g. `Downloading`).
-  3. Check a tag (e.g. `Linux`) and a tracker (e.g. `torrent.ubuntu.com`).
+  3. Check a folder (e.g. `Фільми`), a tag (e.g. `Linux`), and a tracker (e.g. `torrent.ubuntu.com`).
   4. Dismiss the menu.
 - **Expected Result:**
-  - Only torrents matching all three conditions (Status AND Tag AND Tracker) are displayed.
-  - If multiple tags or multiple trackers are checked, OR logic applies within that group.
+  - Only torrents matching all selected filter groups (Status AND Folder AND Tag AND Tracker) are displayed.
+  - If multiple statuses, folders, tags, or trackers are checked, OR logic applies within each group.
   - Navigation bar filter icon displays the active state (`line.3.horizontal.decrease.circle.fill`).
 
 ---
@@ -302,6 +302,23 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   - After timeout, `ContentUnavailableView` appears with `"Connection Failed"`, the localized error description, and a `"Try Again"` button; **neither** the top `errorBanner` nor `"No Torrents"` is shown.
   - Tapping `"Try Again"` shows `ProgressView("Loading Torrents...")` while retrying.
   - While idle on the error view, background polling retries silently without flickering back to the full-screen loader; once connectivity returns, the view transitions automatically to the loaded torrent list (or `"No Torrents"` if the server genuinely has 0 torrents). Subsequent errors after initial load use the top `errorBanner`.
+
+---
+
+### `[TC-LST-011]` Folder Filtering, Leaf Names & Collision Disambiguation
+- **Type / Priority:** `Regression`
+- **Preconditions:** Active server with torrents in directories such as `/downloads/Фільми`, `/downloads/Фільми/` (trailing slash), `/downloads/Фільми/4K`, `/downloads/Серіали`, and optionally colliding leaf names like `/disk1/Фільми` and `/disk2/Фільми`.
+- **Steps:**
+  1. Open the filter popover and inspect the `Folders` section directly below `Status`.
+  2. Verify folder titles and counts (e.g., `Фільми` combines `/downloads/Фільми` and `/downloads/Фільми/`, while `4K` appears separately).
+  3. If colliding leaf folder names exist across different parents, verify parent disambiguation (e.g. `disk1/Фільми`, `disk2/Фільми`).
+  4. Select `Фільми`: verify only torrents directly in `/downloads/Фільми` appear (subfolders such as `4K` and torrents without `downloadDir` are excluded).
+  5. Remove or delete all torrents from the selected folder on the server and allow polling to refresh.
+- **Expected Result:**
+  - `Folders` section is hidden if no torrent has a non-empty `downloadDir`, and sorted naturally by display title.
+  - Trailing slashes are normalized so equivalent paths share one row and count.
+  - Selecting a folder matches exact normalized `downloadDir` only (no automatic subfolder rollup).
+  - Disappearing folders are automatically pruned from `selectedFolders`, clearing the active filter badge if no other filters remain.
 
 ---
 
