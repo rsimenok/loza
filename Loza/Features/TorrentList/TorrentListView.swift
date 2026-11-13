@@ -278,23 +278,32 @@ private struct TorrentListContentView: View {
 
     var body: some View {
         List {
-            if let error = viewModel.errorMessage {
+            if viewModel.hasLoadedOnce, let error = viewModel.errorMessage {
                 errorBanner(message: error)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
 
-            if viewModel.torrents.isEmpty && viewModel.isLoading {
-                HStack {
-                    Spacer()
-                    ProgressView("Loading Torrents...")
-                        .padding(.vertical, 80)
-                    Spacer()
+            if !viewModel.hasLoadedOnce {
+                if let error = viewModel.errorMessage, !viewModel.isLoading {
+                    initialErrorView(message: error)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 40)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                } else {
+                    HStack {
+                        Spacer()
+                        ProgressView("Loading Torrents...")
+                            .padding(.vertical, 80)
+                        Spacer()
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
             } else if viewModel.filteredTorrents.isEmpty {
                 emptyFilterView
                     .frame(maxWidth: .infinity)
@@ -443,6 +452,21 @@ private struct TorrentListContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal)
         .padding(.vertical, 6)
+    }
+
+    private func initialErrorView(message: String) -> some View {
+        ContentUnavailableView {
+            Label("Connection Failed", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again") {
+                Task {
+                    await viewModel.refresh()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+        }
     }
 
     @ViewBuilder

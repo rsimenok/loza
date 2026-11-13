@@ -21,6 +21,7 @@ final class TorrentListViewModel {
     }
     var sessionStats: SessionStats?
     var isLoading: Bool = false
+    private(set) var hasLoadedOnce: Bool = false
     var errorMessage: String?
     var selectedStatuses: Set<TorrentStatusCategory> = []
     var selectedTags: Set<String> = []
@@ -196,8 +197,17 @@ final class TorrentListViewModel {
         guard pollingTask == nil || pollingTask?.isCancelled == true else { return }
 
         pollingTask = Task { [weak self] in
+            var isFirstIteration = true
             while !Task.isCancelled {
-                await self?.pollOnce()
+                let shouldShowLoading = isFirstIteration && (self?.hasLoadedOnce == false) && (self?.errorMessage == nil)
+                isFirstIteration = false
+
+                if shouldShowLoading {
+                    await self?.refresh()
+                } else {
+                    await self?.pollOnce()
+                }
+
                 guard !Task.isCancelled else { break }
 
                 let interval = self?.pollingInterval ?? 2.5
@@ -282,6 +292,9 @@ final class TorrentListViewModel {
             if self.errorMessage != nil {
                 self.errorMessage = nil
             }
+            if !self.hasLoadedOnce {
+                self.hasLoadedOnce = true
+            }
         } catch is CancellationError {
             // Task cancelled, don't set error
         } catch {
@@ -294,12 +307,20 @@ final class TorrentListViewModel {
 
     /// Resets state when switching to a different active server.
     func resetForNewServer() {
+        let wasPolling = isPolling
+        stopPolling()
+        hasLoadedOnce = false
         torrents = []
         sessionStats = nil
         errorMessage = nil
+        pendingStatusByTorrentId.removeAll()
         resetFilters()
-        Task {
-            await refresh()
+        if wasPolling {
+            startPolling()
+        } else {
+            Task {
+                await refresh()
+            }
         }
     }
 

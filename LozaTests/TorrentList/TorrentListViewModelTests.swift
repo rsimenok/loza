@@ -449,4 +449,92 @@ final class TorrentListViewModelTests: XCTestCase {
         XCTAssertNil(vm.errorMessage)
         XCTAssertFalse(vm.torrents.isEmpty)
     }
+
+    func testInitialLoadSetsHasLoadedOnceEvenWhenServerIsEmpty() async {
+        let mock = MockTransmissionClient(initialTorrents: [], simulatedDelayNanoseconds: 0)
+        let vm = TorrentListViewModel(client: mock)
+
+        XCTAssertFalse(vm.hasLoadedOnce)
+        await vm.refresh()
+
+        XCTAssertTrue(vm.hasLoadedOnce)
+        XCTAssertTrue(vm.torrents.isEmpty)
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertFalse(vm.isLoading)
+    }
+
+    func testStartPollingShowsLoadingOnlyBeforeFirstSuccessAndRetriesSilentlyOnError() async {
+        let mock = MockTransmissionClient(initialTorrents: makeSampleTorrents(), simulatedDelayNanoseconds: 30_000_000)
+        mock.shouldFailWithError = .rpcError(message: "Connection timed out")
+        let vm = TorrentListViewModel(client: mock, pollingInterval: 0.05)
+
+        vm.startPolling()
+        await Task.yield()
+
+        XCTAssertTrue(vm.isLoading)
+        XCTAssertFalse(vm.hasLoadedOnce)
+
+        // Wait for first failed attempt to finish
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertFalse(vm.hasLoadedOnce)
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertFalse(vm.isLoading)
+
+        // Recover and wait for silent polling retry to succeed
+        mock.shouldFailWithError = nil
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        vm.stopPolling()
+
+        XCTAssertTrue(vm.hasLoadedOnce)
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertFalse(vm.torrents.isEmpty)
+    }
+
+    func testPostLoadFailurePreservesHasLoadedOnce() async {
+        let mock = MockTransmissionClient(initialTorrents: makeSampleTorrents(), simulatedDelayNanoseconds: 0)
+        let vm = TorrentListViewModel(client: mock)
+
+        await vm.refresh()
+        XCTAssertTrue(vm.hasLoadedOnce)
+        XCTAssertNil(vm.errorMessage)
+
+        mock.shouldFailWithError = .rpcError(message: "Network lost")
+        await vm.pollOnce()
+
+        XCTAssertTrue(vm.hasLoadedOnce)
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertFalse(vm.torrents.isEmpty)
+    }
+
+    func testResetForNewServerResetsHasLoadedOnce() async {
+        let mock = MockTransmissionClient(initialTorrents: makeSampleTorrents(), simulatedDelayNanoseconds: 50_000_000)
+        let vm = TorrentListViewModel(client: mock)
+        await vm.refresh()
+        XCTAssertTrue(vm.hasLoadedOnce)
+
+        vm.resetForNewServer()
+        XCTAssertFalse(vm.hasLoadedOnce)
+        XCTAssertTrue(vm.torrents.isEmpty)
+
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(vm.hasLoadedOnce)
+        XCTAssertFalse(vm.torrents.isEmpty)
+    }
+
+    func testStoppingPollingDuringInitialLoadClearsLoadingWithoutSettingError() async {
+        let mock = MockTransmissionClient(initialTorrents: makeSampleTorrents(), simulatedDelayNanoseconds: 200_000_000)
+        let vm = TorrentListViewModel(client: mock)
+
+        vm.startPolling()
+        await Task.yield()
+        XCTAssertTrue(vm.isLoading)
+
+        vm.stopPolling()
+        try? await Task.sleep(nanoseconds: 30_000_000)
+
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertFalse(vm.hasLoadedOnce)
+        XCTAssertNil(vm.errorMessage)
+    }
 }

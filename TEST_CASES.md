@@ -170,7 +170,8 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   1. Open Loza on `TorrentListView`.
   2. Wait for RPC `torrent-get` response.
 - **Expected Result:**
-  - All torrents display in clean card rows showing name, progress bar, formatted size, and status badge.
+  - While awaiting the initial `torrent-get` response, `TorrentListView` displays `ProgressView("Loading Torrents...")` instead of `"No Torrents"`.
+  - Once loaded, all torrents display in clean card rows showing name, progress bar, formatted size, and status badge.
   - Torrents are sorted alphabetically (or according to default active sort).
   - No UI jumping or flicker during periodic polling updates.
 
@@ -285,6 +286,22 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   - For torrents with 1 or 2 tags, small capsule badges appear right-aligned in the card header row across from `statusBadge`.
   - For torrents with 3+ tags, the first 2 tags are displayed alongside a `+N` badge (e.g. `+2`).
   - Badges use secondary fill without crowding out the status badge or expanding the row height unnecessarily.
+
+---
+
+### `[TC-LST-010]` Initial Connection Failure State & Auto-Retry Recovery
+- **Type / Priority:** `Regression`
+- **Preconditions:** Active server configured, but daemon is unreachable or offline (e.g., VPN disconnected or host stopped).
+- **Steps:**
+  1. Cold-launch Loza (or switch to the unreachable server) and observe `TorrentListView`.
+  2. Wait for the 10-second RPC request timeout to expire.
+  3. Tap `"Try Again"` on the connection error view while the server is still offline.
+  4. Bring the server back online (or reconnect VPN) without tapping anything, and wait up to one polling cycle (`2.5s`).
+- **Expected Result:**
+  - During the initial request, `ProgressView("Loading Torrents...")` is shown (never `"No Torrents"`).
+  - After timeout, `ContentUnavailableView` appears with `"Connection Failed"`, the localized error description, and a `"Try Again"` button; **neither** the top `errorBanner` nor `"No Torrents"` is shown.
+  - Tapping `"Try Again"` shows `ProgressView("Loading Torrents...")` while retrying.
+  - While idle on the error view, background polling retries silently without flickering back to the full-screen loader; once connectivity returns, the view transitions automatically to the loaded torrent list (or `"No Torrents"` if the server genuinely has 0 torrents). Subsequent errors after initial load use the top `errorBanner`.
 
 ---
 
