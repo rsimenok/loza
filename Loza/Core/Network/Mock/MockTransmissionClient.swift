@@ -399,4 +399,71 @@ public final class MockTransmissionClient: TransmissionClientProtocol, @unchecke
             }
         }
     }
+
+    public func renamePath(torrentId: Int, path: String, name: String) async throws {
+        try await simulateDelay()
+
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty,
+              trimmedName != ".",
+              trimmedName != "..",
+              !trimmedName.contains("/") else {
+            throw TransmissionError.rpcError(message: "Invalid path or name")
+        }
+
+        try stateLock.withLock { torrents in
+            guard let index = torrents.firstIndex(where: { $0.id == torrentId }) else {
+                throw TransmissionError.rpcError(message: "Torrent not found")
+            }
+
+            let targetPrefix = path + "/"
+            let parentPrefix: String = if let slashIndex = path.lastIndex(of: "/") {
+                String(path[...slashIndex])
+            } else {
+                ""
+            }
+            let newPath = parentPrefix + trimmedName
+
+            if path == torrents[index].name {
+                torrents[index].name = trimmedName
+                for fileIndex in torrents[index].files.indices {
+                    let current = torrents[index].files[fileIndex].name
+                    if current == path {
+                        torrents[index].files[fileIndex].name = trimmedName
+                    } else if current.hasPrefix(targetPrefix) {
+                        torrents[index].files[fileIndex].name = trimmedName + String(current.dropFirst(path.count))
+                    }
+                }
+                return
+            }
+
+            let hasMatchingFile = torrents[index].files.contains {
+                $0.name == path || $0.name.hasPrefix(targetPrefix)
+            }
+            guard hasMatchingFile else {
+                throw TransmissionError.rpcError(message: "Path not found")
+            }
+
+            let newPathPrefix = newPath + "/"
+            if newPath != path {
+                let collidesWithSibling = torrents[index].files.contains { file in
+                    let isTarget = (file.name == path || file.name.hasPrefix(targetPrefix))
+                    guard !isTarget else { return false }
+                    return file.name == newPath || file.name.hasPrefix(newPathPrefix)
+                }
+                if collidesWithSibling {
+                    throw TransmissionError.rpcError(message: "Target name already exists")
+                }
+            }
+
+            for fileIndex in torrents[index].files.indices {
+                let current = torrents[index].files[fileIndex].name
+                if current == path {
+                    torrents[index].files[fileIndex].name = newPath
+                } else if current.hasPrefix(targetPrefix) {
+                    torrents[index].files[fileIndex].name = newPath + String(current.dropFirst(path.count))
+                }
+            }
+        }
+    }
 }

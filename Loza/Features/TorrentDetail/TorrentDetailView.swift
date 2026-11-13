@@ -16,6 +16,8 @@ struct TorrentDetailView: View {
     @State private var viewModel: TorrentDetailViewModel
     @State private var showDeleteConfirmation: Bool = false
     @State private var hasCopiedHash: Bool = false
+    @State private var renameTarget: RenamePromptTarget?
+    private let sourceTorrent: Torrent
     private var onDeleted: (() -> Void)?
 
     init(
@@ -23,7 +25,8 @@ struct TorrentDetailView: View {
         client: TransmissionClientProtocol? = nil,
         availableServerTags: [String] = [],
         onDeleted: (() -> Void)? = nil,
-        onTagsChanged: ((Int, [String]) -> Void)? = nil
+        onTagsChanged: ((Int, [String]) -> Void)? = nil,
+        onTorrentRenamed: ((Torrent) -> Void)? = nil
     ) {
         let vm = TorrentDetailViewModel(
             torrent: torrent,
@@ -31,12 +34,15 @@ struct TorrentDetailView: View {
             availableServerTags: availableServerTags
         )
         vm.onTagsChanged = onTagsChanged
+        vm.onTorrentRenamed = onTorrentRenamed
         self._viewModel = State(wrappedValue: vm)
+        self.sourceTorrent = torrent
         self.onDeleted = onDeleted
     }
 
     init(viewModel: TorrentDetailViewModel, onDeleted: (() -> Void)? = nil) {
         self._viewModel = State(wrappedValue: viewModel)
+        self.sourceTorrent = viewModel.torrent
         self.onDeleted = onDeleted
     }
 
@@ -91,6 +97,24 @@ struct TorrentDetailView: View {
                 }
                 .tint(viewModel.torrent.status.isRunning ? .orange : .green)
                 .accessibilityLabel(viewModel.torrent.status.isRunning ? String(localized: "Pause") : String(localized: "Start"))
+
+                // Rename Torrent Button
+                Button {
+                    renameTarget = RenamePromptTarget(
+                        kind: .torrent,
+                        torrentId: viewModel.torrent.id,
+                        path: viewModel.torrent.name,
+                        currentBaseName: viewModel.torrent.name
+                    )
+                } label: {
+                    if viewModel.isRenamingTorrent {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "pencil")
+                    }
+                }
+                .disabled(viewModel.isRenamingAny)
+                .accessibilityLabel("Rename Torrent")
 
                 // Delete Button
                 Button(role: .destructive) {
@@ -149,6 +173,19 @@ struct TorrentDetailView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             viewModel.handleScenePhaseChange(to: newPhase)
+        }
+        .onChange(of: sourceTorrent) { _, updated in
+            viewModel.applyExternalTorrent(updated)
+        }
+        .renameAlert(target: $renameTarget) { target, newName in
+            Task {
+                switch target.kind {
+                case .torrent:
+                    await viewModel.renameTorrent(newName: newName)
+                case .file:
+                    await viewModel.renameFile(path: target.path, newName: newName)
+                }
+            }
         }
     }
 
@@ -315,9 +352,14 @@ struct TorrentDetailView: View {
 
                             Spacer(minLength: 4)
 
-                            Text(file.percentDoneString)
-                                .font(.caption.monospacedDigit().bold())
-                                .foregroundStyle(.secondary)
+                            if viewModel.renamingFilePath == file.name {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Text(file.percentDoneString)
+                                    .font(.caption.monospacedDigit().bold())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
 
                         ProgressView(value: file.progress)
@@ -333,9 +375,31 @@ struct TorrentDetailView: View {
                         }
                     }
                     .padding(.vertical, 2)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        renameFileButton(for: file)
+                            .tint(.blue)
+                    }
+                    .contextMenu {
+                        renameFileButton(for: file)
+                    }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func renameFileButton(for file: TorrentFile) -> some View {
+        Button {
+            renameTarget = RenamePromptTarget(
+                kind: .file,
+                torrentId: viewModel.torrent.id,
+                path: file.name,
+                currentBaseName: TorrentNameValidator.baseName(forFilePath: file.name)
+            )
+        } label: {
+            Label("Rename", systemImage: "pencil")
+        }
+        .disabled(viewModel.isRenamingAny)
     }
 
     private var informationSection: some View {

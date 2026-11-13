@@ -154,3 +154,16 @@ nonisolated public struct TorrentSetArguments: Encodable, Sendable, Equatable {
     }
 }
 
+/// Arguments for the `torrent-rename-path` RPC method.
+nonisolated public struct TorrentRenamePathArguments: Encodable, Sendable, Equatable {
+    public let ids: [Int]
+    public let path: String
+    public let name: String
+
+    public init(ids: [Int], path: String, name: String) {
+        self.ids = ids
+        self.path = path
+        self.name = name
+    }
+}
+

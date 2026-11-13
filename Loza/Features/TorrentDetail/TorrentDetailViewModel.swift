@@ -19,6 +19,55 @@ final class TorrentDetailViewModel {
     var errorMessage: String?
     var isDeleted: Bool = false
     var availableServerTags: [String] = []
+    private var localIsRenamingTorrent: Bool = false
+    private var localRenamingFilePath: String?
+
+    private var isSingleRootFileTorrent: Bool {
+        torrent.files.count == 1 && torrent.files.first?.name == torrent.name
+    }
+
+    var isRenamingTorrent: Bool {
+        if let active = environment?.activeRename(for: torrent.id) {
+            switch active {
+            case .torrent:
+                return true
+            case .file(let path):
+                return isSingleRootFileTorrent && path == torrent.name
+            }
+        }
+        if localIsRenamingTorrent {
+            return true
+        }
+        if isSingleRootFileTorrent, localRenamingFilePath == torrent.name {
+            return true
+        }
+        return false
+    }
+
+    var renamingFilePath: String? {
+        if let active = environment?.activeRename(for: torrent.id) {
+            switch active {
+            case .torrent:
+                return isSingleRootFileTorrent ? torrent.files.first?.name : nil
+            case .file(let path):
+                return path
+            }
+        }
+        if let localRenamingFilePath {
+            return localRenamingFilePath
+        }
+        if localIsRenamingTorrent, isSingleRootFileTorrent {
+            return torrent.files.first?.name
+        }
+        return nil
+    }
+
+    var isRenamingAny: Bool {
+        if let environment {
+            return environment.activeRename(for: torrent.id) != nil
+        }
+        return localIsRenamingTorrent || localRenamingFilePath != nil
+    }
 
     // MARK: - Dependencies & Polling Configuration
 
@@ -37,6 +86,9 @@ final class TorrentDetailViewModel {
 
     /// Callback when labels are successfully updated.
     var onTagsChanged: ((Int, [String]) -> Void)?
+
+    /// Callback when the torrent or one of its files is successfully renamed.
+    var onTorrentRenamed: ((Torrent) -> Void)?
 
     /// Indicates whether background polling is currently running.
     var isPolling: Bool {
@@ -236,6 +288,102 @@ final class TorrentDetailViewModel {
         } catch {
             self.errorMessage = error.localizedDescription
             throw error
+        }
+    }
+
+    /// Applies an externally refreshed torrent snapshot when this view is not actively renaming or deleting.
+    func applyExternalTorrent(_ updated: Torrent) {
+        guard updated.id == torrent.id, !isDeleted, !isRenamingAny, updated != torrent else { return }
+        var merged = updated
+        if let pending = pendingLabels {
+            merged.labels = pending
+        }
+        if let pending = pendingStatus {
+            merged.status = pending
+        }
+        torrent = merged
+    }
+
+    /// Renames the torrent itself (single file or multi-file root folder).
+    func renameTorrent(newName: String) async {
+        guard !isRenamingAny else { return }
+        await performRename(
+            kind: .torrent,
+            path: torrent.name,
+            currentBaseName: torrent.name,
+            newName: newName
+        )
+    }
+
+    /// Renames a single file inside the torrent while preserving its parent directory path.
+    func renameFile(path: String, newName: String) async {
+        guard !isRenamingAny else { return }
+        let currentBaseName = TorrentNameValidator.baseName(forFilePath: path)
+        await performRename(
+            kind: .file(path),
+            path: path,
+            currentBaseName: currentBaseName,
+            newName: newName
+        )
+    }
+
+    private func performRename(
+        kind: ActiveTorrentRename,
+        path: String,
+        currentBaseName: String,
+        newName: String
+    ) async {
+        let validName: String
+        switch TorrentNameValidator.validate(newName: newName, currentBaseName: currentBaseName) {
+        case .valid(let trimmed):
+            validName = trimmed
+        case .unchanged:
+            return
+        case .invalid(let reason):
+            errorMessage = reason
+            return
+        }
+
+        guard let client = client else {
+            errorMessage = TransmissionError.noActiveServer.localizedDescription
+            return
+        }
+
+        if let environment {
+            guard environment.beginRename(torrentId: torrent.id, kind: kind) else { return }
+        } else {
+            guard !isRenamingAny else { return }
+            switch kind {
+            case .torrent:
+                localIsRenamingTorrent = true
+            case .file(let filePath):
+                localRenamingFilePath = filePath
+            }
+        }
+        defer {
+            if let environment {
+                environment.endRename(torrentId: torrent.id)
+            } else {
+                switch kind {
+                case .torrent:
+                    localIsRenamingTorrent = false
+                case .file:
+                    localRenamingFilePath = nil
+                }
+            }
+        }
+
+        do {
+            try await client.renamePath(torrentId: torrent.id, path: path, name: validName)
+            errorMessage = nil
+            HapticManager.shared.torrentRenamed()
+            await refresh()
+            if errorMessage == nil {
+                onTorrentRenamed?(torrent)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            HapticManager.shared.notification(.error)
         }
     }
 

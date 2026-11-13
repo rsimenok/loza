@@ -11,20 +11,27 @@ import SwiftUI
 struct TorrentRowView: View {
     let torrent: Torrent
     let isSelected: Bool
+    let isRenaming: Bool
 
     init(
         torrent: Torrent,
-        isSelected: Bool = false
+        isSelected: Bool = false,
+        isRenaming: Bool = false
     ) {
         self.torrent = torrent
         self.isSelected = isSelected
+        self.isRenaming = isRenaming
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Header: Status badge & tags
+            // Header: Status badge, inline rename loader & tags
             HStack {
                 statusBadge
+                if isRenaming {
+                    ProgressView()
+                        .controlSize(.small)
+                }
                 Spacer(minLength: 8)
                 if !torrent.labels.isEmpty {
                     rowTagsView

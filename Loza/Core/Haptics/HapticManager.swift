@@ -31,6 +31,11 @@ public final class HapticManager: Sendable {
         notification(.success)
     }
 
+    /// Triggered when a torrent or file is successfully renamed.
+    func torrentRenamed() {
+        notification(.success)
+    }
+
     /// Triggered when switching list filters.
     public func filterSelected() {
         selection()

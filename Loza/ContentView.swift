@@ -48,6 +48,9 @@ private struct TorrentSplitDetailColumnView: View {
                 },
                 onTagsChanged: { id, newLabels in
                     viewModel.updateTorrentLabels(id: id, labels: newLabels)
+                },
+                onTorrentRenamed: { updatedTorrent in
+                    viewModel.applyRenamedTorrent(updatedTorrent)
                 }
             )
             .id(selectedTorrentId)

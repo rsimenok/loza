@@ -208,6 +208,20 @@ public final class TransmissionClient: TransmissionClientProtocol, @unchecked Se
         )
     }
 
+    public func renamePath(torrentId: Int, path: String, name: String) async throws {
+        let (session, config) = try getActiveSessionAndConfig()
+        guard let url = config.url else {
+            throw TransmissionError.invalidURL
+        }
+
+        let _: EmptyResponse = try await execute(
+            session: session,
+            url: url,
+            method: "torrent-rename-path",
+            arguments: TorrentRenamePathArguments(ids: [torrentId], path: path, name: name)
+        )
+    }
+
     // MARK: - Private Helpers
 
     private func getActiveSessionAndConfig() throws -> (session: Session, config: ServerConfig) {

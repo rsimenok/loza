@@ -230,6 +230,7 @@ final class TorrentDetailViewModelTests: XCTestCase {
             func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws {}
             func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
             func setTorrentLabels(ids: [Int], labels: [String]) async throws {}
+            func renamePath(torrentId: Int, path: String, name: String) async throws {}
         }
 
         let mockClient = AsyncStoppingMockClient()
@@ -311,6 +312,9 @@ final class TorrentDetailViewModelTests: XCTestCase {
             func setTorrentLabels(ids: [Int], labels: [String]) async throws {
                 throw TransmissionError.serverUnreachable(underlying: NSError(domain: "test", code: -1))
             }
+            func renamePath(torrentId: Int, path: String, name: String) async throws {
+                throw TransmissionError.serverUnreachable(underlying: NSError(domain: "test", code: -1))
+            }
         }
 
         let initialTorrent = Torrent(id: 1, name: "Test", labels: ["existing"])
@@ -331,5 +335,277 @@ final class TorrentDetailViewModelTests: XCTestCase {
         await vm.addTag("MEDIA")
 
         XCTAssertEqual(vm.torrent.labels, ["media"])
+    }
+
+    // MARK: - Rename Tests
+
+    func testRenameTorrentSuccessUpdatesDetailAndCallsCallback() async {
+        let initial = Torrent(
+            id: 1,
+            name: "Show",
+            files: [TorrentFile(id: 0, name: "Show/E01.mkv")]
+        )
+        let client = MockTransmissionClient(initialTorrents: [initial], simulatedDelayNanoseconds: 0)
+        let vm = TorrentDetailViewModel(torrent: initial, client: client)
+
+        var callbackTorrent: Torrent?
+        vm.onTorrentRenamed = { updated in
+            callbackTorrent = updated
+        }
+
+        await vm.renameTorrent(newName: "  Series  ")
+
+        XCTAssertEqual(vm.torrent.name, "Series")
+        XCTAssertEqual(vm.torrent.files.map(\.name), ["Series/E01.mkv"])
+        XCTAssertFalse(vm.isRenamingTorrent)
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertEqual(callbackTorrent?.name, "Series")
+    }
+
+    func testRenameMultiFileIndividualFileUpdatesOnlyTargetFile() async {
+        let initial = Torrent(
+            id: 20,
+            name: "MyAlbum",
+            files: [
+                TorrentFile(id: 0, name: "MyAlbum/01.flac"),
+                TorrentFile(id: 1, name: "MyAlbum/02.flac")
+            ]
+        )
+        let client = MockTransmissionClient(initialTorrents: [initial], simulatedDelayNanoseconds: 0)
+        let vm = TorrentDetailViewModel(torrent: initial, client: client)
+
+        var callbackTorrent: Torrent?
+        vm.onTorrentRenamed = { updated in
+            callbackTorrent = updated
+        }
+
+        await vm.renameFile(path: "MyAlbum/01.flac", newName: "Intro.flac")
+
+        XCTAssertEqual(vm.torrent.name, "MyAlbum")
+        XCTAssertEqual(vm.torrent.files.map(\.name), ["MyAlbum/Intro.flac", "MyAlbum/02.flac"])
+        XCTAssertNil(vm.renamingFilePath)
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertEqual(callbackTorrent?.files.first?.name, "MyAlbum/Intro.flac")
+    }
+
+    func testRenameSingleFileViaFileRowUpdatesTorrentName() async {
+        let initial = Torrent(
+            id: 3,
+            name: "arch.iso",
+            files: [TorrentFile(id: 0, name: "arch.iso")]
+        )
+        let client = MockTransmissionClient(initialTorrents: [initial], simulatedDelayNanoseconds: 0)
+        let vm = TorrentDetailViewModel(torrent: initial, client: client)
+
+        var callbackTorrent: Torrent?
+        vm.onTorrentRenamed = { updated in
+            callbackTorrent = updated
+        }
+
+        await vm.renameFile(path: "arch.iso", newName: "arch-new.iso")
+
+        XCTAssertEqual(vm.torrent.name, "arch-new.iso")
+        XCTAssertEqual(vm.torrent.files.map(\.name), ["arch-new.iso"])
+        XCTAssertNil(vm.renamingFilePath)
+        XCTAssertEqual(callbackTorrent?.name, "arch-new.iso")
+    }
+
+    func testRenameGuardPreventsConcurrentRenameAndHandlesMissingClient() async {
+        let noClientVM = TorrentDetailViewModel(torrent: makeSampleTorrent(), client: nil)
+        await noClientVM.renameTorrent(newName: "other.iso")
+        XCTAssertNotNil(noClientVM.errorMessage)
+        XCTAssertFalse(noClientVM.isRenamingTorrent)
+
+        noClientVM.errorMessage = nil
+        await noClientVM.renameFile(path: "archlinux-2024.10.01-x86_64.iso", newName: "other2.iso")
+        XCTAssertNotNil(noClientVM.errorMessage)
+        XCTAssertNil(noClientVM.renamingFilePath)
+
+        final class SlowCountingClient: TransmissionClientProtocol, @unchecked Sendable {
+            var renameCalls = 0
+            private var currentName = "arch.iso"
+            func testConnection(config: ServerConfig) async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func testConnection(config: ServerConfig, password: String?) async throws -> SessionStats { try await testConnection(config: config) }
+            func fetchTorrents() async throws -> [Torrent] {
+                [Torrent(id: 3, name: currentName, files: [TorrentFile(id: 0, name: currentName)])]
+            }
+            func fetchSessionStats() async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func startTorrents(ids: [Int]) async throws {}
+            func stopTorrents(ids: [Int]) async throws {}
+            func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws {}
+            func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
+            func setTorrentLabels(ids: [Int], labels: [String]) async throws {}
+            func renamePath(torrentId: Int, path: String, name: String) async throws {
+                renameCalls += 1
+                try await Task.sleep(nanoseconds: 80_000_000)
+                currentName = name
+            }
+        }
+
+        let slowClient = SlowCountingClient()
+        let initial = Torrent(id: 3, name: "arch.iso", files: [TorrentFile(id: 0, name: "arch.iso")])
+        let vm = TorrentDetailViewModel(torrent: initial, client: slowClient)
+
+        let first = Task { await vm.renameTorrent(newName: "first.iso") }
+        await Task.yield()
+        XCTAssertTrue(vm.isRenamingTorrent)
+        await vm.renameTorrent(newName: "second.iso")
+        await first.value
+
+        XCTAssertEqual(slowClient.renameCalls, 1)
+        XCTAssertEqual(vm.torrent.name, "first.iso")
+        XCTAssertFalse(vm.isRenamingTorrent)
+    }
+
+    func testIsRenamingAnyReflectsBothTorrentAndFileRename() async {
+        final class DelayedClient: TransmissionClientProtocol, @unchecked Sendable {
+            func testConnection(config: ServerConfig) async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func testConnection(config: ServerConfig, password: String?) async throws -> SessionStats { try await testConnection(config: config) }
+            func fetchTorrents() async throws -> [Torrent] {
+                [Torrent(id: 20, name: "MyAlbum", files: [TorrentFile(id: 0, name: "MyAlbum/01.flac")])]
+            }
+            func fetchSessionStats() async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func startTorrents(ids: [Int]) async throws {}
+            func stopTorrents(ids: [Int]) async throws {}
+            func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws {}
+            func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
+            func setTorrentLabels(ids: [Int], labels: [String]) async throws {}
+            func renamePath(torrentId: Int, path: String, name: String) async throws {
+                try await Task.sleep(nanoseconds: 60_000_000)
+            }
+        }
+
+        let initial = Torrent(id: 20, name: "MyAlbum", files: [TorrentFile(id: 0, name: "MyAlbum/01.flac")])
+        let vm = TorrentDetailViewModel(torrent: initial, client: DelayedClient())
+        XCTAssertFalse(vm.isRenamingAny)
+
+        let torrentRenameTask = Task { await vm.renameTorrent(newName: "Album2") }
+        await Task.yield()
+        XCTAssertTrue(vm.isRenamingAny)
+        await torrentRenameTask.value
+        XCTAssertFalse(vm.isRenamingAny)
+
+        let fileRenameTask = Task { await vm.renameFile(path: "MyAlbum/01.flac", newName: "Track01.flac") }
+        await Task.yield()
+        XCTAssertTrue(vm.isRenamingAny)
+        await fileRenameTask.value
+        XCTAssertFalse(vm.isRenamingAny)
+    }
+
+    func testRenamePreservesRefreshErrorAndSkipsCallbackOnFetchFailure() async {
+        final class RenameSucceedsFetchFailsClient: TransmissionClientProtocol, @unchecked Sendable {
+            func testConnection(config: ServerConfig) async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func testConnection(config: ServerConfig, password: String?) async throws -> SessionStats { try await testConnection(config: config) }
+            func fetchTorrents() async throws -> [Torrent] {
+                throw TransmissionError.serverUnreachable(underlying: NSError(domain: "test", code: -1))
+            }
+            func fetchSessionStats() async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func startTorrents(ids: [Int]) async throws {}
+            func stopTorrents(ids: [Int]) async throws {}
+            func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws {}
+            func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
+            func setTorrentLabels(ids: [Int], labels: [String]) async throws {}
+            func renamePath(torrentId: Int, path: String, name: String) async throws {}
+        }
+
+        let vm = TorrentDetailViewModel(torrent: makeSampleTorrent(), client: RenameSucceedsFetchFailsClient())
+        var callbackInvoked = false
+        vm.onTorrentRenamed = { _ in
+            callbackInvoked = true
+        }
+
+        await vm.renameTorrent(newName: "renamed.iso")
+
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertFalse(callbackInvoked)
+        XCTAssertFalse(vm.isRenamingTorrent)
+    }
+
+    func testDetailRenameSynchronizesToListViewModelAndSingleFileViaAppEnvironment() async {
+        final class DelayedSyncMockClient: TransmissionClientProtocol, @unchecked Sendable {
+            var renameCalls = 0
+            var torrents: [Torrent]
+
+            init(torrents: [Torrent]) {
+                self.torrents = torrents
+            }
+
+            func testConnection(config: ServerConfig) async throws -> SessionStats {
+                SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: torrents.count, activeTorrentCount: 0, pausedTorrentCount: torrents.count)
+            }
+            func testConnection(config: ServerConfig, password: String?) async throws -> SessionStats {
+                try await testConnection(config: config)
+            }
+            func fetchTorrents() async throws -> [Torrent] { torrents }
+            func fetchSessionStats() async throws -> SessionStats {
+                SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: torrents.count, activeTorrentCount: 0, pausedTorrentCount: torrents.count)
+            }
+            func startTorrents(ids: [Int]) async throws {}
+            func stopTorrents(ids: [Int]) async throws {}
+            func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws {}
+            func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
+            func setTorrentLabels(ids: [Int], labels: [String]) async throws {}
+            func renamePath(torrentId: Int, path: String, name: String) async throws {
+                renameCalls += 1
+                try await Task.sleep(nanoseconds: 80_000_000)
+            }
+        }
+
+        let singleFile = Torrent(id: 10, name: "fedora.iso", files: [TorrentFile(id: 0, name: "fedora.iso")])
+        let folderTorrent = Torrent(
+            id: 11,
+            name: "MyAlbum",
+            files: [TorrentFile(id: 0, name: "MyAlbum/01.flac")]
+        )
+        let client = DelayedSyncMockClient(torrents: [singleFile, folderTorrent])
+        let environment = AppEnvironment()
+
+        let listVM = TorrentListViewModel(client: client)
+        listVM.environment = environment
+        listVM.torrents = [singleFile, folderTorrent]
+
+        // 1. Single-file detail renameFile -> list card + detail toolbar both show renaming
+        let singleDetailVM = TorrentDetailViewModel(torrent: singleFile, client: client)
+        singleDetailVM.environment = environment
+
+        let singleFileTask = Task { await singleDetailVM.renameFile(path: "fedora.iso", newName: "fedora-41.iso") }
+        await Task.yield()
+
+        XCTAssertEqual(singleDetailVM.renamingFilePath, "fedora.iso")
+        XCTAssertTrue(singleDetailVM.isRenamingTorrent)
+        XCTAssertTrue(listVM.isRenamingTorrent(id: 10))
+        XCTAssertEqual(listVM.renamingTorrentId, 10)
+
+        await listVM.renameTorrent(id: 10, newName: "conflict.iso")
+        XCTAssertEqual(client.renameCalls, 1)
+
+        await singleFileTask.value
+        XCTAssertFalse(singleDetailVM.isRenamingAny)
+        XCTAssertFalse(listVM.isAnyRenameInProgress(for: 10))
+
+        // 2. Folder-torrent detail renameTorrent -> list card spins, inner file row does NOT claim renamingFilePath
+        let folderDetailVM = TorrentDetailViewModel(torrent: folderTorrent, client: client)
+        folderDetailVM.environment = environment
+
+        let folderTask = Task { await folderDetailVM.renameTorrent(newName: "MyAlbumRenamed") }
+        await Task.yield()
+
+        XCTAssertTrue(folderDetailVM.isRenamingTorrent)
+        XCTAssertNil(folderDetailVM.renamingFilePath)
+        XCTAssertTrue(listVM.isRenamingTorrent(id: 11))
+
+        await folderTask.value
+        XCTAssertFalse(listVM.isRenamingTorrent(id: 11))
+    }
+
+    func testApplyExternalTorrentUpdatesDetailWhenNotRenaming() {
+        let initial = Torrent(id: 1, name: "old.iso", files: [TorrentFile(id: 0, name: "old.iso")])
+        let vm = TorrentDetailViewModel(torrent: initial, client: nil)
+
+        let updated = Torrent(id: 1, name: "new.iso", files: [TorrentFile(id: 0, name: "new.iso")])
+        vm.applyExternalTorrent(updated)
+
+        XCTAssertEqual(vm.torrent.name, "new.iso")
+        XCTAssertEqual(vm.torrent.files.first?.name, "new.iso")
     }
 }

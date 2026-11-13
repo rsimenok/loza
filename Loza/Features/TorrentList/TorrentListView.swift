@@ -135,6 +135,9 @@ struct TorrentListView: View {
                         availableServerTags: viewModel.availableTags,
                         onTagsChanged: { id, newLabels in
                             viewModel.updateTorrentLabels(id: id, labels: newLabels)
+                        },
+                        onTorrentRenamed: { updatedTorrent in
+                            viewModel.applyRenamedTorrent(updatedTorrent)
                         }
                     )
                 }
@@ -275,6 +278,7 @@ private struct TorrentListContentView: View {
     @Bindable var viewModel: TorrentListViewModel
     @Binding var selectedTorrentId: Int?
     @Binding var isPresentingAddTorrent: Bool
+    @State private var renameTarget: RenamePromptTarget?
 
     var body: some View {
         List {
@@ -338,6 +342,19 @@ private struct TorrentListContentView: View {
                                 Label("Delete", systemImage: "trash")
                             }
                             .tint(.red)
+
+                            Button {
+                                renameTarget = RenamePromptTarget(
+                                    kind: .torrent,
+                                    torrentId: torrent.id,
+                                    path: torrent.name,
+                                    currentBaseName: torrent.name
+                                )
+                            } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+                            .tint(.blue)
+                            .disabled(viewModel.isAnyRenameInProgress(for: torrent.id))
                         }
                 }
             }
@@ -385,6 +402,11 @@ private struct TorrentListContentView: View {
             text: $viewModel.searchQuery,
             prompt: "Search Torrents..."
         )
+        .renameAlert(target: $renameTarget) { target, newName in
+            Task {
+                await viewModel.renameTorrent(id: target.torrentId, newName: newName)
+            }
+        }
     }
 
     private var isPadOrMac: Bool {
@@ -393,10 +415,12 @@ private struct TorrentListContentView: View {
 
     @ViewBuilder
     private func torrentRowItem(for torrent: Torrent) -> some View {
+        let isRenaming = viewModel.isRenamingTorrent(id: torrent.id)
         if isPadOrMac {
             TorrentRowView(
                 torrent: torrent,
-                isSelected: selectedTorrentId == torrent.id
+                isSelected: selectedTorrentId == torrent.id,
+                isRenaming: isRenaming
             )
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .onTapGesture {
@@ -411,7 +435,8 @@ private struct TorrentListContentView: View {
 
                 TorrentRowView(
                     torrent: torrent,
-                    isSelected: false
+                    isSelected: false,
+                    isRenaming: isRenaming
                 )
             }
         }

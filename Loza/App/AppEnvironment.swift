@@ -8,6 +8,12 @@
 import Foundation
 import Observation
 
+/// Identifies an in-flight rename operation on a torrent or one of its files.
+nonisolated enum ActiveTorrentRename: Equatable, Sendable {
+    case torrent
+    case file(String)
+}
+
 @Observable
 @MainActor
 final class AppEnvironment {
@@ -16,6 +22,7 @@ final class AppEnvironment {
     private(set) var activeServer: ServerConfig?
     private(set) var currentClient: TransmissionClientProtocol?
     private(set) var clientUpdateToken: UUID = UUID()
+    private(set) var activeRenames: [Int: ActiveTorrentRename] = [:]
 
     /// Pending magnet URL queued from deep linking (e.g. magnet:?xt=...)
     var pendingMagnetURL: String?
@@ -65,6 +72,7 @@ final class AppEnvironment {
 
     /// Synchronizes active server and current client with the repository's current state.
     func syncActiveServer() {
+        activeRenames.removeAll()
         let latestServer = serverRepository.activeServer
         activeServer = latestServer
         if let latestServer {
@@ -73,6 +81,24 @@ final class AppEnvironment {
             currentClient = nil
         }
         clientUpdateToken = UUID()
+    }
+
+    /// Returns the active rename operation for the given torrent, if any.
+    func activeRename(for torrentId: Int) -> ActiveTorrentRename? {
+        activeRenames[torrentId]
+    }
+
+    /// Registers an in-flight rename for a torrent if no other rename is currently running on it.
+    @discardableResult
+    func beginRename(torrentId: Int, kind: ActiveTorrentRename) -> Bool {
+        guard activeRenames[torrentId] == nil else { return false }
+        activeRenames[torrentId] = kind
+        return true
+    }
+
+    /// Clears the in-flight rename state for the given torrent.
+    func endRename(torrentId: Int) {
+        activeRenames.removeValue(forKey: torrentId)
     }
 
     func addServer(_ server: ServerConfig, password: String? = nil) throws {

@@ -342,4 +342,29 @@ struct ModelTests {
         #expect(json?["ids"] as? [Int] == [42])
         #expect(json?["labels"] == nil)
     }
+
+    // MARK: - TorrentNameValidator Tests
+
+    @Test func testTorrentNameValidatorBaseNameExtraction() {
+        #expect(TorrentNameValidator.baseName(forFilePath: "MyAlbum/CD 1/01.flac") == "01.flac")
+        #expect(TorrentNameValidator.baseName(forFilePath: "ubuntu.iso") == "ubuntu.iso")
+        #expect(TorrentNameValidator.baseName(forFilePath: "Folder/Sub/") == "Sub")
+    }
+
+    @Test func testTorrentNameValidatorRules() {
+        #expect(TorrentNameValidator.validate(newName: "  new.iso  ", currentBaseName: "old.iso") == .valid("new.iso"))
+        #expect(TorrentNameValidator.validate(newName: "  old.iso ", currentBaseName: "old.iso") == .unchanged)
+
+        for badName in ["", "   ", "\n\t", ".", "..", "sub/file.iso", "/leading.iso"] {
+            if case .invalid = TorrentNameValidator.validate(newName: badName, currentBaseName: "old.iso") {
+                // expected
+            } else {
+                Issue.record("Expected invalid result for '\(badName)'")
+            }
+            #expect(!TorrentNameValidator.canSubmit(input: badName, currentBaseName: "old.iso"))
+        }
+
+        #expect(!TorrentNameValidator.canSubmit(input: " old.iso ", currentBaseName: "old.iso"))
+        #expect(TorrentNameValidator.canSubmit(input: " new.iso ", currentBaseName: "old.iso"))
+    }
 }

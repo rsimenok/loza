@@ -30,6 +30,40 @@ final class TorrentListViewModel {
     var searchQuery: String = ""
     var torrentToDelete: Torrent?
     var showDeleteConfirmation: Bool = false
+    private var localRenamingTorrentId: Int?
+
+    /// Returns the ID of a torrent currently showing a torrent-level rename indicator.
+    var renamingTorrentId: Int? {
+        if let environment {
+            return torrents.first(where: { isRenamingTorrent(id: $0.id) })?.id
+                ?? environment.activeRenames.first(where: { $0.value == .torrent })?.key
+        }
+        return localRenamingTorrentId
+    }
+
+    /// Indicates whether the torrent row itself should display a rename progress indicator.
+    func isRenamingTorrent(id: Int) -> Bool {
+        if let active = environment?.activeRename(for: id) {
+            switch active {
+            case .torrent:
+                return true
+            case .file(let path):
+                if let torrent = torrents.first(where: { $0.id == id }) {
+                    return torrent.files.count == 1 && torrent.files.first?.name == path && torrent.name == path
+                }
+                return false
+            }
+        }
+        return localRenamingTorrentId == id
+    }
+
+    /// Indicates whether any rename (torrent-level or inner file-level) is currently running on the given torrent.
+    func isAnyRenameInProgress(for id: Int) -> Bool {
+        if let environment {
+            return environment.activeRename(for: id) != nil
+        }
+        return localRenamingTorrentId == id
+    }
 
     // MARK: - Dependencies & Configuration
 
@@ -193,6 +227,13 @@ final class TorrentListViewModel {
         }
     }
 
+    /// Applies an updated torrent snapshot after a rename in the detail view.
+    func applyRenamedTorrent(_ updatedTorrent: Torrent) {
+        if let index = torrents.firstIndex(where: { $0.id == updatedTorrent.id }) {
+            torrents[index] = updatedTorrent
+        }
+    }
+
     /// Removes any selected folders, tags, or trackers that no longer exist on any torrent on the server.
     private func pruneStaleFilters() {
         guard !selectedFolders.isEmpty || !selectedTags.isEmpty || !selectedTrackers.isEmpty else {
@@ -336,6 +377,7 @@ final class TorrentListViewModel {
         sessionStats = nil
         errorMessage = nil
         pendingStatusByTorrentId.removeAll()
+        localRenamingTorrentId = nil
         resetFilters()
         if wasPolling {
             startPolling()
@@ -415,5 +457,53 @@ final class TorrentListViewModel {
     func confirmDelete(for torrent: Torrent) {
         self.torrentToDelete = torrent
         self.showDeleteConfirmation = true
+    }
+
+    /// Renames a torrent (its single file or root folder) and refreshes from the server.
+    func renameTorrent(id: Int, newName: String) async {
+        guard !isAnyRenameInProgress(for: id),
+              let torrent = torrents.first(where: { $0.id == id }) else {
+            return
+        }
+
+        let validName: String
+        switch TorrentNameValidator.validate(newName: newName, currentBaseName: torrent.name) {
+        case .valid(let trimmed):
+            validName = trimmed
+        case .unchanged:
+            return
+        case .invalid(let reason):
+            errorMessage = reason
+            return
+        }
+
+        guard let client = client else {
+            errorMessage = TransmissionError.noActiveServer.localizedDescription
+            return
+        }
+
+        if let environment {
+            guard environment.beginRename(torrentId: id, kind: .torrent) else { return }
+        } else {
+            guard localRenamingTorrentId == nil else { return }
+            localRenamingTorrentId = id
+        }
+        defer {
+            if let environment {
+                environment.endRename(torrentId: id)
+            } else {
+                localRenamingTorrentId = nil
+            }
+        }
+
+        do {
+            try await client.renamePath(torrentId: id, path: torrent.name, name: validName)
+            errorMessage = nil
+            HapticManager.shared.torrentRenamed()
+            await pollOnce()
+        } catch {
+            errorMessage = error.localizedDescription
+            HapticManager.shared.notification(.error)
+        }
     }
 }

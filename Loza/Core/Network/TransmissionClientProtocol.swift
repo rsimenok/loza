@@ -41,6 +41,9 @@ public protocol TransmissionClientProtocol: Sendable {
 
     /// Update metadata properties (such as labels) on torrents with the specified IDs.
     func setTorrentLabels(ids: [Int], labels: [String]) async throws
+
+    /// Rename a torrent's root folder/file or an individual file path inside a torrent.
+    func renamePath(torrentId: Int, path: String, name: String) async throws
 }
 
 extension TransmissionClientProtocol {

@@ -389,6 +389,22 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
+### `[TC-ACT-006]` Swipe-to-Rename Torrent in Torrent List
+- **Type / Priority:** `Smoke`
+- **Preconditions:** Any torrent displayed in `TorrentListView`.
+- **Steps:**
+  1. Swipe left on a torrent row (no context menu on long press) and tap the blue "Rename" action next to "Delete".
+  2. Verify the alert is titled "Rename Torrent" and pre-filled with `torrent.name`.
+  3. Test invalid inputs (empty string, `"."`, `".."`, `"folder/name"`, or unchanged name) and observe the "Rename" button state.
+  4. Enter a valid new name and tap "Rename".
+- **Expected Result:**
+  - "Rename" action button in the alert stays disabled for empty, `.`, `..`, `/`-containing, or unchanged names.
+  - While the `torrent-rename-path` request is in flight, a non-blocking inline `ProgressView` appears next to the status badge on that torrent card (and simultaneously in `TorrentDetailView` toolbar—plus the single file row for 1-file torrents—if opened) and duplicate/conflicting renames for that torrent are disabled across both screens.
+  - Upon server confirmation, `torrent.name` updates (renaming the single file for 1-file torrents or root folder for multi-file torrents), success haptic fires, and the list (plus Split View detail if open) refreshes in place.
+  - If the server returns an error, the previous name remains intact and the error banner is displayed.
+
+---
+
 ## 5. Torrent Details (`TC-DET`)
 
 ### `[TC-DET-001]` Detail Navigation (iPhone & iPad)
@@ -490,6 +506,33 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   - Suggested tag is added with a single tap and removed from the suggestions row.
   - Removing a tag removes the capsule chip and triggers RPC `torrent-set` with the remaining labels. Removing the last tag sends `labels: []` to clear all tags.
   - If network request fails, the optimistic update is rolled back to previous state and an error banner is displayed at the top of the detail screen.
+
+---
+
+### `[TC-DET-009]` Rename Torrent from Detail Toolbar
+- **Type / Priority:** `Smoke`
+- **Preconditions:** `TorrentDetailView` open for any single-file or multi-file torrent (on iPhone push navigation or iPad/Mac Split View).
+- **Steps:**
+  1. Tap the `pencil` ("Rename Torrent") button in the top trailing toolbar between Play/Pause and Delete.
+  2. Enter a valid new name and confirm "Rename".
+- **Expected Result:**
+  - While `torrent-rename-path` is executing, the toolbar `pencil` icon is replaced with a non-blocking `ProgressView` (synchronized with the card `ProgressView` in `TorrentListView`, and with the single file row for 1-file torrents) and all conflicting rename actions on this torrent are disabled across both views.
+  - On completion, `TorrentDetailView` refreshes (`torrent.name` in navigation title updates; for 1-file torrents the single row in `Files` also updates; for multi-file torrents the root folder prefix across `Files` updates).
+  - The updated torrent is immediately propagated to `TorrentListView` (including the sidebar in Split View) via `onTorrentRenamed`.
+
+---
+
+### `[TC-DET-010]` Rename Individual File via Swipe & Context Menu
+- **Type / Priority:** `Regression`
+- **Preconditions:** `TorrentDetailView` open with at least one file in the `Files` section.
+- **Steps:**
+  1. Trigger "Rename" on a file row either via trailing swipe or via long press (right-click on macOS) `.contextMenu`.
+  2. Observe the pre-filled text in the "Rename File" alert for a nested file (e.g., `MyAlbum/CD 1/01.flac`).
+  3. Enter a new file name (e.g., `Track 01.flac`) and tap "Rename".
+- **Expected Result:**
+  - The alert pre-fills only the base filename (`01.flac`), hiding parent directory prefixes.
+  - While `torrent-rename-path` is executing, a compact inline `ProgressView` replaces the file's percentage label on that row, torrent-level rename in `TorrentListView` swipe and `TorrentDetailView` toolbar is disabled for that torrent (for 1-file torrents, the toolbar and list card also show `ProgressView`), and other file rename actions on the torrent are disabled.
+  - On completion for a multi-file torrent, only that file updates (`MyAlbum/CD 1/Track 01.flac`) while `torrent.name` stays unchanged; for a single-file torrent, both the file and `torrent.name` update and sync to the list.
 
 ---
 

@@ -102,6 +102,19 @@ final class RPCModelTests: XCTestCase {
         XCTAssertEqual(json["download-dir"] as? String, "/downloads")
     }
 
+    func testTorrentRenamePathArgumentsEncoding() throws {
+        let args = TorrentRenamePathArguments(ids: [7], path: "Show/Season 1/E01.mkv", name: "Episode 01.mkv")
+        let request = RPCRequest(method: "torrent-rename-path", arguments: args)
+        let data = try encoder.encode(request)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(json["method"] as? String, "torrent-rename-path")
+        let arguments = try XCTUnwrap(json["arguments"] as? [String: Any])
+        XCTAssertEqual(arguments["ids"] as? [Int], [7])
+        XCTAssertEqual(arguments["path"] as? String, "Show/Season 1/E01.mkv")
+        XCTAssertEqual(arguments["name"] as? String, "Episode 01.mkv")
+    }
+
     func testTransmissionErrorDescriptionsAndSuggestions() {
         let errors: [TransmissionError] = [
             .invalidURL,

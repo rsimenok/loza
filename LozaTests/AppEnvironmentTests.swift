@@ -126,4 +126,28 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertNil(environment.pendingTorrentFileName)
         XCTAssertFalse(environment.showAddTorrentSheet)
     }
+
+    func testActiveRenameTracking_andSyncActiveServerClearsRenames() {
+        XCTAssertNil(environment.activeRename(for: 1))
+        XCTAssertTrue(environment.beginRename(torrentId: 1, kind: .torrent))
+        XCTAssertEqual(environment.activeRename(for: 1), .torrent)
+
+        // Duplicate rename on same torrent is rejected regardless of kind
+        XCTAssertFalse(environment.beginRename(torrentId: 1, kind: .torrent))
+        XCTAssertFalse(environment.beginRename(torrentId: 1, kind: .file("ubuntu.iso")))
+
+        // Different torrent can rename concurrently
+        XCTAssertTrue(environment.beginRename(torrentId: 2, kind: .file("MyAlbum/01.flac")))
+        XCTAssertEqual(environment.activeRename(for: 2), .file("MyAlbum/01.flac"))
+
+        // Switching/syncing server clears in-flight renames
+        environment.syncActiveServer()
+        XCTAssertNil(environment.activeRename(for: 1))
+        XCTAssertNil(environment.activeRename(for: 2))
+
+        // End rename removes entry
+        XCTAssertTrue(environment.beginRename(torrentId: 3, kind: .torrent))
+        environment.endRename(torrentId: 3)
+        XCTAssertNil(environment.activeRename(for: 3))
+    }
 }

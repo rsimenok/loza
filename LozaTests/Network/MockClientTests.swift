@@ -154,4 +154,99 @@ final class MockClientTests: XCTestCase {
             XCTAssertEqual(error, .unauthorized)
         }
     }
+
+    func testRenameSingleFileTorrentUpdatesNameAndFile() async throws {
+        try await client.renamePath(
+            torrentId: 1,
+            path: "ubuntu-24.04-desktop-amd64.iso",
+            name: "ubuntu-24.04.1.iso"
+        )
+
+        let torrents = try await client.fetchTorrents()
+        let ubuntu = try XCTUnwrap(torrents.first(where: { $0.id == 1 }))
+        XCTAssertEqual(ubuntu.name, "ubuntu-24.04.1.iso")
+        XCTAssertEqual(ubuntu.files.first?.name, "ubuntu-24.04.1.iso")
+    }
+
+    func testRenameMultiFileRootFolderPreservesSimilarPrefixSiblings() async throws {
+        let multi = Torrent(
+            id: 10,
+            name: "Show",
+            files: [
+                TorrentFile(id: 0, name: "Show/ep1.mkv"),
+                TorrentFile(id: 1, name: "Show/Subs/en.srt")
+            ]
+        )
+        let sibling = Torrent(
+            id: 11,
+            name: "Show2",
+            files: [
+                TorrentFile(id: 0, name: "Show2/ep.mkv")
+            ]
+        )
+        await client.setTorrents([multi, sibling])
+
+        try await client.renamePath(torrentId: 10, path: "Show", name: "Series")
+
+        let torrents = try await client.fetchTorrents()
+        let updated = try XCTUnwrap(torrents.first(where: { $0.id == 10 }))
+        let untouched = try XCTUnwrap(torrents.first(where: { $0.id == 11 }))
+        XCTAssertEqual(updated.name, "Series")
+        XCTAssertEqual(updated.files.map(\.name), ["Series/ep1.mkv", "Series/Subs/en.srt"])
+        XCTAssertEqual(untouched.name, "Show2")
+        XCTAssertEqual(untouched.files.map(\.name), ["Show2/ep.mkv"])
+    }
+
+    func testRenameNestedFileInMultiFileTorrentPreservesParentDirs() async throws {
+        let album = Torrent(
+            id: 20,
+            name: "MyAlbum",
+            files: [
+                TorrentFile(id: 0, name: "MyAlbum/CD 1/01.flac"),
+                TorrentFile(id: 1, name: "MyAlbum/CD 1/02.flac")
+            ]
+        )
+        await client.setTorrents([album])
+
+        try await client.renamePath(torrentId: 20, path: "MyAlbum/CD 1/01.flac", name: "Track 01.flac")
+
+        let torrents = try await client.fetchTorrents()
+        let updated = try XCTUnwrap(torrents.first(where: { $0.id == 20 }))
+        XCTAssertEqual(updated.name, "MyAlbum")
+        XCTAssertEqual(updated.files.map(\.name), ["MyAlbum/CD 1/Track 01.flac", "MyAlbum/CD 1/02.flac"])
+    }
+
+    func testRenameRejectsInvalidNamesAndSiblingCollision() async throws {
+        let album = Torrent(
+            id: 20,
+            name: "MyAlbum",
+            files: [
+                TorrentFile(id: 0, name: "MyAlbum/01.flac"),
+                TorrentFile(id: 1, name: "MyAlbum/02.flac")
+            ]
+        )
+        await client.setTorrents([album])
+
+        let invalidCalls: [(Int, String, String)] = [
+            (20, "MyAlbum/01.flac", ""),
+            (20, "MyAlbum/01.flac", "sub/01.flac"),
+            (20, "MyAlbum/01.flac", "."),
+            (20, "MyAlbum/01.flac", ".."),
+            (999, "MyAlbum", "Other"),
+            (20, "MyAlbum/missing.flac", "new.flac"),
+            (20, "MyAlbum/01.flac", "02.flac")
+        ]
+
+        for (id, path, newName) in invalidCalls {
+            do {
+                try await client.renamePath(torrentId: id, path: path, name: newName)
+                XCTFail("Expected rpcError for id=\(id), path=\(path), name=\(newName)")
+            } catch let error as TransmissionError {
+                guard case .rpcError = error else {
+                    XCTFail("Expected rpcError, got \(error)")
+                    continue
+                }
+            }
+        }
+    }
 }

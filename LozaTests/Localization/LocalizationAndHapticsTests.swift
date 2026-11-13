@@ -69,7 +69,8 @@ struct LocalizationAndHapticsTests {
             "Show Password", "Hide Password",
             "Tracker", "Location", "Download Location", "Default (Server Settings)",
             "Reset Filters", "Folders", "Tags", "Trackers", "Filters", "No Torrents Found", "No torrents match the selected filters.",
-            "Add tag...", "Suggested Tags"
+            "Add tag...", "Suggested Tags",
+            "Rename", "Rename Torrent", "Rename File", "New Name", "Enter a new name for \"%@\".", "Name cannot be empty or contain '/'."
         ]
 
         for key in requiredKeys {
@@ -248,6 +249,7 @@ struct LocalizationAndHapticsTests {
         haptics.torrentStateToggled()
         haptics.torrentDeleted()
         haptics.torrentAdded()
+        haptics.torrentRenamed()
         haptics.filterSelected()
         haptics.connectionTestSucceeded()
         haptics.connectionTestFailed()
