@@ -68,6 +68,7 @@ private struct RenameAlertModifier: ViewModifier {
                     target = nil
                     onConfirm(activeTarget, submittedName)
                 }
+                .keyboardShortcut(.defaultAction)
                 .disabled(
                     !TorrentNameValidator.canSubmit(
                         input: draftName,

@@ -81,4 +81,35 @@ final class LozaUITests: XCTestCase {
         XCTAssertTrue(deleteOnlyButton.waitForNonExistence(timeout: 3))
         XCTAssertTrue(archRow.exists, "Row must still remain in the list after dismissing delete popover")
     }
+
+    @MainActor
+    func testSwipeToRenameAlertUX() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting-mock", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+
+        let archRow = app.staticTexts["archlinux-2024.10.01-x86_64.iso"]
+        XCTAssertTrue(archRow.waitForExistence(timeout: 5))
+
+        archRow.swipeLeft()
+        let swipeRenameButton = app.buttons["Rename"]
+        XCTAssertTrue(swipeRenameButton.waitForExistence(timeout: 2))
+        swipeRenameButton.tap()
+
+        let alert = app.alerts["Rename Torrent"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+
+        let textField = alert.textFields.firstMatch
+        XCTAssertTrue(textField.exists)
+
+        let confirmRenameButton = alert.buttons["Rename"]
+        XCTAssertTrue(confirmRenameButton.exists)
+        XCTAssertFalse(confirmRenameButton.isEnabled, "Rename button must be disabled while name is unchanged")
+
+        textField.typeText("2")
+        XCTAssertTrue(confirmRenameButton.isEnabled, "Rename button must become enabled once text changes")
+
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 3))
+    }
 }
