@@ -862,4 +862,34 @@ final class TorrentListViewModelTests: XCTestCase {
         await fileTask.value
         XCTAssertFalse(listVM.isAnyRenameInProgress(for: 2))
     }
+
+    func testConnectionErrorPropagatesToAppEnvironmentWhileLocalValidationErrorStaysLocal() async {
+        let mock = MockTransmissionClient(initialTorrents: makeSampleTorrents(), simulatedDelayNanoseconds: 0)
+        let environment = AppEnvironment()
+        let vm = TorrentListViewModel(client: mock, environment: environment)
+
+        await vm.refresh()
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertNil(vm.connectionErrorMessage)
+
+        // Local rename validation error should populate errorMessage on list without polluting shared connectionErrorMessage
+        await vm.renameTorrent(id: 1, newName: "bad/name")
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertNil(vm.connectionErrorMessage)
+        XCTAssertNil(environment.connectionErrorMessage)
+
+        // Poll failure should update shared connectionErrorMessage
+        mock.shouldFailWithError = .rpcError(message: "Server unreachable")
+        await vm.pollOnce()
+        XCTAssertEqual(vm.errorMessage, environment.connectionErrorMessage)
+        XCTAssertEqual(vm.connectionErrorMessage, environment.connectionErrorMessage)
+        XCTAssertTrue(vm.connectionErrorMessage?.contains("Server unreachable") == true)
+
+        // Poll recovery clears shared connectionErrorMessage
+        mock.shouldFailWithError = nil
+        await vm.pollOnce()
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertNil(vm.connectionErrorMessage)
+        XCTAssertNil(environment.connectionErrorMessage)
+    }
 }

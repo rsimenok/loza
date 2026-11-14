@@ -133,6 +133,7 @@ struct TorrentListView: View {
                         torrent: torrent,
                         client: viewModel.client,
                         availableServerTags: viewModel.availableTags,
+                        initialConnectionError: viewModel.connectionErrorMessage,
                         onTagsChanged: { id, newLabels in
                             viewModel.updateTorrentLabels(id: id, labels: newLabels)
                         },

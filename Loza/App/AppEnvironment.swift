@@ -23,6 +23,7 @@ final class AppEnvironment {
     private(set) var currentClient: TransmissionClientProtocol?
     private(set) var clientUpdateToken: UUID = UUID()
     private(set) var activeRenames: [Int: ActiveTorrentRename] = [:]
+    var connectionErrorMessage: String?
 
     /// Pending magnet URL queued from deep linking (e.g. magnet:?xt=...)
     var pendingMagnetURL: String?
@@ -73,6 +74,7 @@ final class AppEnvironment {
     /// Synchronizes active server and current client with the repository's current state.
     func syncActiveServer() {
         activeRenames.removeAll()
+        connectionErrorMessage = nil
         let latestServer = serverRepository.activeServer
         activeServer = latestServer
         if let latestServer {

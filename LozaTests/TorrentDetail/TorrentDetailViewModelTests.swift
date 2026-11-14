@@ -608,4 +608,101 @@ final class TorrentDetailViewModelTests: XCTestCase {
         XCTAssertEqual(vm.torrent.name, "new.iso")
         XCTAssertEqual(vm.torrent.files.first?.name, "new.iso")
     }
+
+    func testInitialConnectionErrorIsVisibleImmediatelyAndClearsOnRecovery() async {
+        final class SlowFailingClient: TransmissionClientProtocol, @unchecked Sendable {
+            var shouldFail = true
+            let torrent: Torrent
+
+            init(torrent: Torrent) {
+                self.torrent = torrent
+            }
+
+            func testConnection(config: ServerConfig) async throws -> SessionStats {
+                SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1)
+            }
+            func testConnection(config: ServerConfig, password: String?) async throws -> SessionStats {
+                try await testConnection(config: config)
+            }
+            func fetchTorrents() async throws -> [Torrent] {
+                try await Task.sleep(nanoseconds: 150_000_000)
+                if shouldFail {
+                    throw TransmissionError.rpcError(message: "Connection timed out")
+                }
+                return [torrent]
+            }
+            func fetchSessionStats() async throws -> SessionStats {
+                SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1)
+            }
+            func startTorrents(ids: [Int]) async throws {}
+            func stopTorrents(ids: [Int]) async throws {}
+            func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws {}
+            func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
+            func setTorrentLabels(ids: [Int], labels: [String]) async throws {}
+            func renamePath(torrentId: Int, path: String, name: String) async throws {}
+        }
+
+        let torrent = makeSampleTorrent()
+        let client = SlowFailingClient(torrent: torrent)
+
+        let vm = TorrentDetailViewModel(
+            torrent: torrent,
+            client: client,
+            initialConnectionError: "Previous list connection error"
+        )
+
+        // Error must be visible immediately on initialization before refresh() runs or finishes
+        XCTAssertEqual(vm.errorMessage, "Previous list connection error")
+
+        let refreshTask = Task { await vm.refresh() }
+        await Task.yield()
+        XCTAssertTrue(vm.isLoading)
+        XCTAssertEqual(vm.errorMessage, "Previous list connection error")
+
+        await refreshTask.value
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertEqual(vm.errorMessage, TransmissionError.rpcError(message: "Connection timed out").localizedDescription)
+
+        // When connectivity returns, refresh clears the carried-over connection error
+        client.shouldFail = false
+        await vm.refresh()
+        XCTAssertNil(vm.errorMessage)
+    }
+
+    func testConnectionErrorSyncsBetweenListAndDetailViaAppEnvironment() async {
+        let client = MockTransmissionClient(
+            initialTorrents: [makeSampleTorrent()],
+            simulatedDelayNanoseconds: 0
+        )
+        let environment = AppEnvironment()
+        let listVM = TorrentListViewModel(client: client, environment: environment)
+
+        client.shouldFailWithError = .rpcError(message: "Connection refused")
+        await listVM.pollOnce()
+        XCTAssertNotNil(listVM.connectionErrorMessage)
+
+        // Opening detail carries list connection error immediately before onAppear attaches environment
+        let detailVM = TorrentDetailViewModel(
+            torrent: makeSampleTorrent(),
+            client: client,
+            initialConnectionError: listVM.connectionErrorMessage
+        )
+        XCTAssertEqual(detailVM.errorMessage, listVM.connectionErrorMessage)
+
+        // Attaching shared AppEnvironment keeps list & detail synchronized
+        detailVM.environment = environment
+        XCTAssertEqual(detailVM.errorMessage, listVM.errorMessage)
+
+        // Recovery on detail clears list error immediately as well
+        client.shouldFailWithError = nil
+        await detailVM.refresh()
+        XCTAssertNil(detailVM.errorMessage)
+        XCTAssertNil(listVM.errorMessage)
+
+        // Connection failure on detail updates list error immediately as well
+        client.shouldFailWithError = .rpcError(message: "Network lost")
+        await detailVM.refresh()
+        XCTAssertNotNil(detailVM.errorMessage)
+        XCTAssertEqual(listVM.errorMessage, detailVM.errorMessage)
+    }
 }

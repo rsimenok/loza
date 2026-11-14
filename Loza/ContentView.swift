@@ -43,6 +43,7 @@ private struct TorrentSplitDetailColumnView: View {
                 torrent: torrent,
                 client: viewModel.client,
                 availableServerTags: viewModel.availableTags,
+                initialConnectionError: viewModel.connectionErrorMessage,
                 onDeleted: {
                     self.selectedTorrentId = nil
                 },

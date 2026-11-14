@@ -150,4 +150,10 @@ final class AppEnvironmentTests: XCTestCase {
         environment.endRename(torrentId: 3)
         XCTAssertNil(environment.activeRename(for: 3))
     }
+
+    func testSyncActiveServerClearsConnectionErrorMessage() {
+        environment.connectionErrorMessage = "Connection timed out"
+        environment.syncActiveServer()
+        XCTAssertNil(environment.connectionErrorMessage)
+    }
 }

@@ -22,7 +22,25 @@ final class TorrentListViewModel {
     var sessionStats: SessionStats?
     var isLoading: Bool = false
     private(set) var hasLoadedOnce: Bool = false
-    var errorMessage: String?
+    private var localErrorMessage: String?
+    private var localConnectionErrorMessage: String?
+
+    /// Active server/network connection error shared across list and detail views when `environment` is attached.
+    var connectionErrorMessage: String? {
+        environment?.connectionErrorMessage ?? localConnectionErrorMessage
+    }
+
+    /// Error message displayed in the list banner (local validation errors take precedence over connection errors).
+    var errorMessage: String? {
+        get { localErrorMessage ?? connectionErrorMessage }
+        set {
+            localErrorMessage = newValue
+            if newValue == nil {
+                localConnectionErrorMessage = nil
+                environment?.connectionErrorMessage = nil
+            }
+        }
+    }
     var selectedStatuses: Set<TorrentStatusCategory> = []
     var selectedFolders: Set<String> = []
     var selectedTags: Set<String> = []
@@ -352,19 +370,42 @@ final class TorrentListViewModel {
             if self.sessionStats != newStats {
                 self.sessionStats = newStats
             }
-            if self.errorMessage != nil {
-                self.errorMessage = nil
-            }
+            clearErrors()
             if !self.hasLoadedOnce {
                 self.hasLoadedOnce = true
             }
         } catch is CancellationError {
             // Task cancelled, don't set error
         } catch {
-            let message = error.localizedDescription
-            if self.errorMessage != message {
-                self.errorMessage = message
+            setConnectionError(error.localizedDescription)
+        }
+    }
+
+    private func setConnectionError(_ message: String) {
+        if localErrorMessage != nil {
+            localErrorMessage = nil
+        }
+        if let environment {
+            if environment.connectionErrorMessage != message {
+                environment.connectionErrorMessage = message
             }
+            if localConnectionErrorMessage != nil {
+                localConnectionErrorMessage = nil
+            }
+        } else if localConnectionErrorMessage != message {
+            localConnectionErrorMessage = message
+        }
+    }
+
+    private func clearErrors() {
+        if localErrorMessage != nil {
+            localErrorMessage = nil
+        }
+        if localConnectionErrorMessage != nil {
+            localConnectionErrorMessage = nil
+        }
+        if environment?.connectionErrorMessage != nil {
+            environment?.connectionErrorMessage = nil
         }
     }
 
@@ -375,7 +416,7 @@ final class TorrentListViewModel {
         hasLoadedOnce = false
         torrents = []
         sessionStats = nil
-        errorMessage = nil
+        clearErrors()
         pendingStatusByTorrentId.removeAll()
         localRenamingTorrentId = nil
         resetFilters()
@@ -413,7 +454,7 @@ final class TorrentListViewModel {
             await pollOnce()
         } catch {
             pendingStatusByTorrentId.removeValue(forKey: id)
-            self.errorMessage = error.localizedDescription
+            setConnectionError(error.localizedDescription)
             await pollOnce()
         }
     }
@@ -432,7 +473,7 @@ final class TorrentListViewModel {
             await pollOnce()
         } catch {
             pendingStatusByTorrentId.removeValue(forKey: id)
-            self.errorMessage = error.localizedDescription
+            setConnectionError(error.localizedDescription)
             await pollOnce()
         }
     }
@@ -449,7 +490,7 @@ final class TorrentListViewModel {
             }
             await pollOnce()
         } catch {
-            self.errorMessage = error.localizedDescription
+            setConnectionError(error.localizedDescription)
         }
     }
 
@@ -473,12 +514,12 @@ final class TorrentListViewModel {
         case .unchanged:
             return
         case .invalid(let reason):
-            errorMessage = reason
+            localErrorMessage = reason
             return
         }
 
         guard let client = client else {
-            errorMessage = TransmissionError.noActiveServer.localizedDescription
+            setConnectionError(TransmissionError.noActiveServer.localizedDescription)
             return
         }
 
@@ -498,11 +539,11 @@ final class TorrentListViewModel {
 
         do {
             try await client.renamePath(torrentId: id, path: torrent.name, name: validName)
-            errorMessage = nil
+            clearErrors()
             HapticManager.shared.torrentRenamed()
             await pollOnce()
         } catch {
-            errorMessage = error.localizedDescription
+            setConnectionError(error.localizedDescription)
             HapticManager.shared.notification(.error)
         }
     }

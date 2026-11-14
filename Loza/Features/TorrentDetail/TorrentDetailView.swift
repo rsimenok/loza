@@ -24,6 +24,7 @@ struct TorrentDetailView: View {
         torrent: Torrent,
         client: TransmissionClientProtocol? = nil,
         availableServerTags: [String] = [],
+        initialConnectionError: String? = nil,
         onDeleted: (() -> Void)? = nil,
         onTagsChanged: ((Int, [String]) -> Void)? = nil,
         onTorrentRenamed: ((Torrent) -> Void)? = nil
@@ -31,7 +32,8 @@ struct TorrentDetailView: View {
         let vm = TorrentDetailViewModel(
             torrent: torrent,
             client: client,
-            availableServerTags: availableServerTags
+            availableServerTags: availableServerTags,
+            initialConnectionError: initialConnectionError
         )
         vm.onTagsChanged = onTagsChanged
         vm.onTorrentRenamed = onTorrentRenamed

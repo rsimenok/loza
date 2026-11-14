@@ -536,6 +536,19 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
+### `[TC-DET-011]` Connection Error Carryover & Sync Between List and Details
+- **Type / Priority:** `Regression`
+- **Preconditions:** `TorrentListView` has loaded torrents (`hasLoadedOnce == true`), then server connectivity fails so the top connection `errorBanner` is visible in `TorrentListView`.
+- **Steps:**
+  1. Tap any cached torrent in `TorrentListView` to open `TorrentDetailView` (via push navigation on iPhone or detail selection in Split View on iPad/Mac) while the server is still unreachable or timing out.
+  2. Observe the top of `TorrentDetailView` immediately upon navigation, before its initial detail poll completes.
+  3. Restore server connectivity and wait for polling (or pull-to-refresh) to succeed, then navigate back on iPhone (or observe sidebar on iPad/Mac).
+- **Expected Result:**
+  - `TorrentDetailView` immediately displays the connection error banner at the top of the list from the first frame—without waiting for a new request timeout.
+  - Once connectivity recovers and polling succeeds in either `TorrentDetailView` or `TorrentListView`, the connection error clears simultaneously across both screens via `AppEnvironment`.
+
+---
+
 ## 6. Add Torrent Flows (`TC-ADD`)
 
 ### `[TC-ADD-001]` Present Add Torrent Sheet
