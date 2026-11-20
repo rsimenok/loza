@@ -24,6 +24,7 @@ final class AppEnvironment {
     private(set) var clientUpdateToken: UUID = UUID()
     private(set) var activeRenames: [Int: ActiveTorrentRename] = [:]
     var connectionErrorMessage: String?
+    var actionErrorMessage: String?
 
     /// Pending magnet URL queued from deep linking (e.g. magnet:?xt=...)
     var pendingMagnetURL: String?
@@ -75,6 +76,7 @@ final class AppEnvironment {
     func syncActiveServer() {
         activeRenames.removeAll()
         connectionErrorMessage = nil
+        actionErrorMessage = nil
         let latestServer = serverRepository.activeServer
         activeServer = latestServer
         if let latestServer {
@@ -101,6 +103,11 @@ final class AppEnvironment {
     /// Clears the in-flight rename state for the given torrent.
     func endRename(torrentId: Int) {
         activeRenames.removeValue(forKey: torrentId)
+    }
+
+    /// Dismisses the active user-initiated action error toast.
+    func dismissActionError() {
+        actionErrorMessage = nil
     }
 
     func addServer(_ server: ServerConfig, password: String? = nil) throws {

@@ -299,9 +299,9 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   4. Bring the server back online (or reconnect VPN) without tapping anything, and wait up to one polling cycle (`2.5s`).
 - **Expected Result:**
   - During the initial request, `ProgressView("Loading Torrents...")` is shown (never `"No Torrents"`).
-  - After timeout, `ContentUnavailableView` appears with `"Connection Failed"`, the localized error description, and a `"Try Again"` button; **neither** the top `errorBanner` nor `"No Torrents"` is shown.
+  - After timeout, `ContentUnavailableView` appears with `"Connection Failed"`, the localized error description, and a `"Try Again"` button; **neither** the floating connection toast pill nor `"No Torrents"` is shown.
   - Tapping `"Try Again"` shows `ProgressView("Loading Torrents...")` while retrying.
-  - While idle on the error view, background polling retries silently without flickering back to the full-screen loader; once connectivity returns, the view transitions automatically to the loaded torrent list (or `"No Torrents"` if the server genuinely has 0 torrents). Subsequent errors after initial load use the top `errorBanner`.
+  - While idle on the error view, background polling retries silently without flickering back to the full-screen loader; once connectivity returns, the view transitions automatically to the loaded torrent list (or `"No Torrents"` if the server genuinely has 0 torrents). Subsequent connection errors after initial load use the persistent floating connection toast pill in `ContentView` (top under navigation bar on compact iPhone, bottom-centered on regular iPad/Mac).
 
 ---
 
@@ -401,7 +401,7 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   - "Rename" action button in the alert stays disabled for empty, `.`, `..`, `/`-containing, or unchanged names.
   - While the `torrent-rename-path` request is in flight, a non-blocking inline `ProgressView` appears next to the status badge on that torrent card (and simultaneously in `TorrentDetailView` toolbar—plus the single file row for 1-file torrents—if opened) and duplicate/conflicting renames for that torrent are disabled across both screens.
   - Upon server confirmation, `torrent.name` updates (renaming the single file for 1-file torrents or root folder for multi-file torrents), success haptic fires, and the list (plus Split View detail if open) refreshes in place.
-  - If the server returns an error, the previous name remains intact and the error banner is displayed.
+  - If the server returns an error, the previous name remains intact and a dismissible floating action error toast pill (`Close` button / edge swipe) is displayed without being cleared by background polling.
 
 ---
 
@@ -505,7 +505,7 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   - Added tag immediately appears as a blue capsule chip and triggers RPC `torrent-set` with the new labels array.
   - Suggested tag is added with a single tap and removed from the suggestions row.
   - Removing a tag removes the capsule chip and triggers RPC `torrent-set` with the remaining labels. Removing the last tag sends `labels: []` to clear all tags.
-  - If network request fails, the optimistic update is rolled back to previous state and an error banner is displayed at the top of the detail screen.
+  - If network request fails, the optimistic update is rolled back to previous state and a dismissible floating action error toast pill (`Close` button / edge swipe) is displayed in `ContentView` (top under navigation bar on iPhone, bottom-centered on iPad/Mac).
 
 ---
 
@@ -536,16 +536,18 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
-### `[TC-DET-011]` Connection Error Carryover & Sync Between List and Details
+### `[TC-DET-011]` Unified Floating Error Toast Pills & Adaptive Split View Behavior
 - **Type / Priority:** `Regression`
-- **Preconditions:** `TorrentListView` has loaded torrents (`hasLoadedOnce == true`), then server connectivity fails so the top connection `errorBanner` is visible in `TorrentListView`.
+- **Preconditions:** `TorrentListView` has loaded torrents (`hasLoadedOnce == true`), then server connectivity fails so the persistent connection toast pill (`"Try Again"`) is visible in `ContentView`.
 - **Steps:**
-  1. Tap any cached torrent in `TorrentListView` to open `TorrentDetailView` (via push navigation on iPhone or detail selection in Split View on iPad/Mac) while the server is still unreachable or timing out.
-  2. Observe the top of `TorrentDetailView` immediately upon navigation, before its initial detail poll completes.
-  3. Restore server connectivity and wait for polling (or pull-to-refresh) to succeed, then navigate back on iPhone (or observe sidebar on iPad/Mac).
+  1. Tap any cached torrent in `TorrentListView` to open `TorrentDetailView` (on iPhone push navigation or iPad/Mac `NavigationSplitView`) while the server is still unreachable or timing out.
+  2. Scroll both the torrent list and detail list (e.g., to Files/Peers), and observe the connection toast pill placement on iPhone (compact width, avoiding bottom search pill) vs iPad Split View (regular width, both with sidebar visible and collapsed).
+  3. Trigger a failing user action (e.g., rename error or tag update error) and test dismissing it via the `"Close"` (`xmark`) button or edge swipe (upward on iPhone, downward on iPad/Mac) while connection pill stays visible.
+  4. Restore server connectivity and wait for polling (or tap `"Try Again"` on the connection toast pill) to succeed.
 - **Expected Result:**
-  - `TorrentDetailView` immediately displays the connection error banner at the top of the list from the first frame—without waiting for a new request timeout.
-  - Once connectivity recovers and polling succeeds in either `TorrentDetailView` or `TorrentListView`, the connection error clears simultaneously across both screens via `AppEnvironment`.
+  - Only **one** centered floating connection toast pill renders in `ContentView` (top below navigation bar on iPhone so it never overlaps the bottom search bar, with matching top scroll content margin so the first card/section starts cleanly below the pill at rest; bottom-centered on iPad/Mac without duplicating across sidebar and detail columns), stays pinned during scrolling, and cannot be manually dismissed while the server is unreachable.
+  - Action failures render a separate dismissible action toast pill alongside the connection pill (if present), persist across background polling ticks, and dismiss cleanly via `"Close"` or edge swipe without hiding the connection pill.
+  - Once connectivity recovers and polling or `"Try Again"` succeeds in either `TorrentDetailView` or `TorrentListView`, the connection toast pill clears automatically via `AppEnvironment`.
 
 ---
 

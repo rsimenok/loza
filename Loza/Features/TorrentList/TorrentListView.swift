@@ -276,6 +276,7 @@ private struct TorrentListFilterButton: View {
 
 @MainActor
 private struct TorrentListContentView: View {
+    @Environment(\.topToastInset) private var topToastInset
     @Bindable var viewModel: TorrentListViewModel
     @Binding var selectedTorrentId: Int?
     @Binding var isPresentingAddTorrent: Bool
@@ -283,15 +284,8 @@ private struct TorrentListContentView: View {
 
     var body: some View {
         List {
-            if viewModel.hasLoadedOnce, let error = viewModel.errorMessage {
-                errorBanner(message: error)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
             if !viewModel.hasLoadedOnce {
-                if let error = viewModel.errorMessage, !viewModel.isLoading {
+                if let error = viewModel.connectionErrorMessage ?? viewModel.errorMessage, !viewModel.isLoading {
                     initialErrorView(message: error)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 40)
@@ -361,6 +355,7 @@ private struct TorrentListContentView: View {
             }
         }
         .listStyle(.plain)
+        .contentMargins(.top, topToastInset > 0 ? topToastInset : nil, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
         .transaction { transaction in
@@ -441,43 +436,6 @@ private struct TorrentListContentView: View {
                 )
             }
         }
-    }
-
-    private func errorBanner(message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-
-            Spacer()
-
-            Button {
-                Task {
-                    await viewModel.refresh()
-                }
-            } label: {
-                if viewModel.isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Text("Try Again")
-                }
-            }
-            .font(.caption.bold())
-            .buttonStyle(.bordered)
-            .tint(.red)
-            .disabled(viewModel.isLoading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.red.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal)
-        .padding(.vertical, 6)
     }
 
     private func initialErrorView(message: String) -> some View {

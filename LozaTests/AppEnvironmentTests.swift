@@ -156,4 +156,18 @@ final class AppEnvironmentTests: XCTestCase {
         environment.syncActiveServer()
         XCTAssertNil(environment.connectionErrorMessage)
     }
+
+    func testActionErrorMessageAndDismissAndSyncReset() {
+        environment.actionErrorMessage = "Rename failed"
+        environment.connectionErrorMessage = "Connection timed out"
+
+        environment.dismissActionError()
+        XCTAssertNil(environment.actionErrorMessage)
+        XCTAssertEqual(environment.connectionErrorMessage, "Connection timed out")
+
+        environment.actionErrorMessage = "Tag update failed"
+        environment.syncActiveServer()
+        XCTAssertNil(environment.actionErrorMessage)
+        XCTAssertNil(environment.connectionErrorMessage)
+    }
 }

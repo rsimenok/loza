@@ -22,7 +22,7 @@ final class TorrentListViewModel {
     var sessionStats: SessionStats?
     var isLoading: Bool = false
     private(set) var hasLoadedOnce: Bool = false
-    private var localErrorMessage: String?
+    private var localActionErrorMessage: String?
     private var localConnectionErrorMessage: String?
 
     /// Active server/network connection error shared across list and detail views when `environment` is attached.
@@ -30,14 +30,18 @@ final class TorrentListViewModel {
         environment?.connectionErrorMessage ?? localConnectionErrorMessage
     }
 
-    /// Error message displayed in the list banner (local validation errors take precedence over connection errors).
+    /// Dismissible user-initiated action error (validation or failed action RPC).
+    var actionErrorMessage: String? {
+        environment?.actionErrorMessage ?? localActionErrorMessage
+    }
+
+    /// Combined error message (action errors take precedence over connection errors).
     var errorMessage: String? {
-        get { localErrorMessage ?? connectionErrorMessage }
+        get { actionErrorMessage ?? connectionErrorMessage }
         set {
-            localErrorMessage = newValue
+            setActionError(newValue)
             if newValue == nil {
-                localConnectionErrorMessage = nil
-                environment?.connectionErrorMessage = nil
+                clearConnectionError()
             }
         }
     }
@@ -370,7 +374,7 @@ final class TorrentListViewModel {
             if self.sessionStats != newStats {
                 self.sessionStats = newStats
             }
-            clearErrors()
+            clearConnectionError()
             if !self.hasLoadedOnce {
                 self.hasLoadedOnce = true
             }
@@ -381,10 +385,24 @@ final class TorrentListViewModel {
         }
     }
 
-    private func setConnectionError(_ message: String) {
-        if localErrorMessage != nil {
-            localErrorMessage = nil
+    /// Dismisses any active user-initiated action error without clearing server connection state.
+    func dismissActionError() {
+        localActionErrorMessage = nil
+        environment?.dismissActionError()
+    }
+
+    private func setActionError(_ message: String?) {
+        if let environment {
+            environment.actionErrorMessage = message
+            if localActionErrorMessage != nil {
+                localActionErrorMessage = nil
+            }
+        } else {
+            localActionErrorMessage = message
         }
+    }
+
+    private func setConnectionError(_ message: String) {
         if let environment {
             if environment.connectionErrorMessage != message {
                 environment.connectionErrorMessage = message
@@ -397,16 +415,18 @@ final class TorrentListViewModel {
         }
     }
 
-    private func clearErrors() {
-        if localErrorMessage != nil {
-            localErrorMessage = nil
-        }
+    private func clearConnectionError() {
         if localConnectionErrorMessage != nil {
             localConnectionErrorMessage = nil
         }
         if environment?.connectionErrorMessage != nil {
             environment?.connectionErrorMessage = nil
         }
+    }
+
+    private func clearAllErrors() {
+        dismissActionError()
+        clearConnectionError()
     }
 
     /// Resets state when switching to a different active server.
@@ -416,7 +436,7 @@ final class TorrentListViewModel {
         hasLoadedOnce = false
         torrents = []
         sessionStats = nil
-        clearErrors()
+        clearAllErrors()
         pendingStatusByTorrentId.removeAll()
         localRenamingTorrentId = nil
         resetFilters()
@@ -454,7 +474,7 @@ final class TorrentListViewModel {
             await pollOnce()
         } catch {
             pendingStatusByTorrentId.removeValue(forKey: id)
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
             await pollOnce()
         }
     }
@@ -473,7 +493,7 @@ final class TorrentListViewModel {
             await pollOnce()
         } catch {
             pendingStatusByTorrentId.removeValue(forKey: id)
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
             await pollOnce()
         }
     }
@@ -490,7 +510,7 @@ final class TorrentListViewModel {
             }
             await pollOnce()
         } catch {
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
         }
     }
 
@@ -514,12 +534,12 @@ final class TorrentListViewModel {
         case .unchanged:
             return
         case .invalid(let reason):
-            localErrorMessage = reason
+            setActionError(reason)
             return
         }
 
         guard let client = client else {
-            setConnectionError(TransmissionError.noActiveServer.localizedDescription)
+            setActionError(TransmissionError.noActiveServer.localizedDescription)
             return
         }
 
@@ -539,11 +559,11 @@ final class TorrentListViewModel {
 
         do {
             try await client.renamePath(torrentId: id, path: torrent.name, name: validName)
-            clearErrors()
+            dismissActionError()
             HapticManager.shared.torrentRenamed()
             await pollOnce()
         } catch {
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
             HapticManager.shared.notification(.error)
         }
     }

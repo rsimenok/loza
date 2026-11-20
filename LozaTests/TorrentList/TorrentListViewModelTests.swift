@@ -863,33 +863,99 @@ final class TorrentListViewModelTests: XCTestCase {
         XCTAssertFalse(listVM.isAnyRenameInProgress(for: 2))
     }
 
-    func testConnectionErrorPropagatesToAppEnvironmentWhileLocalValidationErrorStaysLocal() async {
+    func testConnectionErrorPropagatesToAppEnvironmentWhileActionErrorPersistsAcrossPollingAndCanBeDismissed() async {
         let mock = MockTransmissionClient(initialTorrents: makeSampleTorrents(), simulatedDelayNanoseconds: 0)
         let environment = AppEnvironment()
         let vm = TorrentListViewModel(client: mock, environment: environment)
 
         await vm.refresh()
         XCTAssertNil(vm.errorMessage)
+        XCTAssertNil(vm.actionErrorMessage)
         XCTAssertNil(vm.connectionErrorMessage)
 
-        // Local rename validation error should populate errorMessage on list without polluting shared connectionErrorMessage
+        // Rename validation error populates actionErrorMessage without polluting connectionErrorMessage
         await vm.renameTorrent(id: 1, newName: "bad/name")
-        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertNotNil(vm.actionErrorMessage)
+        XCTAssertEqual(vm.actionErrorMessage, environment.actionErrorMessage)
+        XCTAssertEqual(vm.errorMessage, vm.actionErrorMessage)
         XCTAssertNil(vm.connectionErrorMessage)
         XCTAssertNil(environment.connectionErrorMessage)
 
-        // Poll failure should update shared connectionErrorMessage
+        // Background poll failure updates shared connectionErrorMessage while keeping unread actionErrorMessage
         mock.shouldFailWithError = .rpcError(message: "Server unreachable")
         await vm.pollOnce()
-        XCTAssertEqual(vm.errorMessage, environment.connectionErrorMessage)
+        XCTAssertNotNil(vm.actionErrorMessage)
         XCTAssertEqual(vm.connectionErrorMessage, environment.connectionErrorMessage)
         XCTAssertTrue(vm.connectionErrorMessage?.contains("Server unreachable") == true)
+        XCTAssertEqual(vm.errorMessage, vm.actionErrorMessage)
 
-        // Poll recovery clears shared connectionErrorMessage
+        // Background poll recovery clears connectionErrorMessage without erasing unread actionErrorMessage
+        mock.shouldFailWithError = nil
+        await vm.pollOnce()
+        XCTAssertNil(vm.connectionErrorMessage)
+        XCTAssertNil(environment.connectionErrorMessage)
+        XCTAssertNotNil(vm.actionErrorMessage)
+
+        // Dismissing action error leaves connection state untouched
+        mock.shouldFailWithError = .rpcError(message: "Server unreachable")
+        await vm.pollOnce()
+        vm.dismissActionError()
+        XCTAssertNil(vm.actionErrorMessage)
+        XCTAssertNil(environment.actionErrorMessage)
+        XCTAssertEqual(vm.connectionErrorMessage, environment.connectionErrorMessage)
+        XCTAssertEqual(vm.errorMessage, environment.connectionErrorMessage)
+
+        // Poll recovery clears remaining shared connectionErrorMessage
         mock.shouldFailWithError = nil
         await vm.pollOnce()
         XCTAssertNil(vm.errorMessage)
         XCTAssertNil(vm.connectionErrorMessage)
         XCTAssertNil(environment.connectionErrorMessage)
+    }
+
+    func testActionRPCFailuresPopulateActionErrorWithoutPollWipingThem() async {
+        let mock = MockTransmissionClient(initialTorrents: makeSampleTorrents(), simulatedDelayNanoseconds: 0)
+        let environment = AppEnvironment()
+        let vm = TorrentListViewModel(client: mock, environment: environment)
+
+        await vm.refresh()
+        XCTAssertNil(vm.actionErrorMessage)
+
+        // Simulate RPC failure on startTorrent followed by healthy poll
+        final class ActionOnlyFailingClient: TransmissionClientProtocol, @unchecked Sendable {
+            func testConnection(config: ServerConfig) async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func testConnection(config: ServerConfig, password: String?) async throws -> SessionStats { try await testConnection(config: config) }
+            func fetchTorrents() async throws -> [Torrent] { [Torrent(id: 1, name: "ubuntu.iso", status: .stopped)] }
+            func fetchSessionStats() async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func startTorrents(ids: [Int]) async throws { throw TransmissionError.rpcError(message: "Action blocked") }
+            func stopTorrents(ids: [Int]) async throws { throw TransmissionError.rpcError(message: "Stop blocked") }
+            func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws { throw TransmissionError.rpcError(message: "Delete blocked") }
+            func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
+            func setTorrentLabels(ids: [Int], labels: [String]) async throws {}
+            func renamePath(torrentId: Int, path: String, name: String) async throws { throw TransmissionError.rpcError(message: "Permission denied") }
+        }
+
+        let failingClient = ActionOnlyFailingClient()
+        let actionVM = TorrentListViewModel(client: failingClient, environment: environment)
+        await actionVM.refresh()
+
+        await actionVM.startTorrent(id: 1)
+        XCTAssertTrue(actionVM.actionErrorMessage?.contains("Action blocked") == true)
+        XCTAssertNil(actionVM.connectionErrorMessage)
+        actionVM.dismissActionError()
+
+        await actionVM.stopTorrent(id: 1)
+        XCTAssertTrue(actionVM.actionErrorMessage?.contains("Stop blocked") == true)
+        XCTAssertNil(actionVM.connectionErrorMessage)
+        actionVM.dismissActionError()
+
+        await actionVM.deleteTorrent(id: 1, deleteLocalData: false)
+        XCTAssertTrue(actionVM.actionErrorMessage?.contains("Delete blocked") == true)
+        XCTAssertNil(actionVM.connectionErrorMessage)
+        actionVM.dismissActionError()
+
+        await actionVM.renameTorrent(id: 1, newName: "renamed.iso")
+        XCTAssertTrue(actionVM.actionErrorMessage?.contains("Permission denied") == true)
+        XCTAssertNil(actionVM.connectionErrorMessage)
     }
 }

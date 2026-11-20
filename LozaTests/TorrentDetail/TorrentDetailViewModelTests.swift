@@ -705,4 +705,89 @@ final class TorrentDetailViewModelTests: XCTestCase {
         XCTAssertNotNil(detailVM.errorMessage)
         XCTAssertEqual(listVM.errorMessage, detailVM.errorMessage)
     }
+
+    func testDetailActionErrorsSeparateFromConnectionErrorsAndPersistAcrossRefresh() async {
+        final class ActionFailingDetailClient: TransmissionClientProtocol, @unchecked Sendable {
+            var shouldFailFetch = false
+            func testConnection(config: ServerConfig) async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func testConnection(config: ServerConfig, password: String?) async throws -> SessionStats { try await testConnection(config: config) }
+            func fetchTorrents() async throws -> [Torrent] {
+                if shouldFailFetch {
+                    throw TransmissionError.rpcError(message: "Connection lost")
+                }
+                return [Torrent(id: 1, name: "ubuntu.iso", status: .stopped, files: [TorrentFile(id: 0, name: "ubuntu.iso")], labels: ["linux"])]
+            }
+            func fetchSessionStats() async throws -> SessionStats { SessionStats(downloadSpeed: 0, uploadSpeed: 0, torrentCount: 1, activeTorrentCount: 0, pausedTorrentCount: 1) }
+            func startTorrents(ids: [Int]) async throws { throw TransmissionError.rpcError(message: "Start rejected") }
+            func stopTorrents(ids: [Int]) async throws { throw TransmissionError.rpcError(message: "Stop rejected") }
+            func removeTorrents(ids: [Int], deleteLocalData: Bool) async throws { throw TransmissionError.rpcError(message: "Delete rejected") }
+            func addTorrent(magnetOrUrl: String?, base64Metainfo: String?, downloadDir: String?, paused: Bool?) async throws {}
+            func setTorrentLabels(ids: [Int], labels: [String]) async throws { throw TransmissionError.rpcError(message: "Tags rejected") }
+            func renamePath(torrentId: Int, path: String, name: String) async throws { throw TransmissionError.rpcError(message: "Rename rejected") }
+        }
+
+        let client = ActionFailingDetailClient()
+        let environment = AppEnvironment()
+        let vm = TorrentDetailViewModel(
+            torrent: Torrent(id: 1, name: "ubuntu.iso", status: .stopped, files: [TorrentFile(id: 0, name: "ubuntu.iso")], labels: ["linux"]),
+            client: client,
+            environment: environment
+        )
+
+        // Tag add failure sets actionErrorMessage and rolls back, while healthy refresh keeps action error until dismissed
+        await vm.addTag("new")
+        XCTAssertEqual(vm.torrent.labels, ["linux"])
+        XCTAssertTrue(vm.actionErrorMessage?.contains("Tags rejected") == true)
+        XCTAssertEqual(environment.actionErrorMessage, vm.actionErrorMessage)
+        XCTAssertNil(vm.connectionErrorMessage)
+
+        await vm.refresh()
+        XCTAssertNotNil(vm.actionErrorMessage)
+        vm.dismissActionError()
+        XCTAssertNil(vm.actionErrorMessage)
+        XCTAssertNil(environment.actionErrorMessage)
+
+        // Tag remove failure
+        await vm.removeTag("linux")
+        XCTAssertEqual(vm.torrent.labels, ["linux"])
+        XCTAssertTrue(vm.actionErrorMessage?.contains("Tags rejected") == true)
+        vm.dismissActionError()
+
+        // Rename torrent & file failures
+        await vm.renameTorrent(newName: "fedora.iso")
+        XCTAssertTrue(vm.actionErrorMessage?.contains("Rename rejected") == true)
+        vm.dismissActionError()
+
+        await vm.renameFile(path: "ubuntu.iso", newName: "fedora.iso")
+        XCTAssertTrue(vm.actionErrorMessage?.contains("Rename rejected") == true)
+        vm.dismissActionError()
+
+        // Start & stop failures
+        await vm.start()
+        XCTAssertTrue(vm.actionErrorMessage?.contains("Start rejected") == true)
+        vm.dismissActionError()
+
+        await vm.stop()
+        XCTAssertTrue(vm.actionErrorMessage?.contains("Stop rejected") == true)
+        vm.dismissActionError()
+
+        // Delete failure
+        do {
+            try await vm.delete(deleteLocalData: false)
+            XCTFail("Expected delete to throw")
+        } catch {
+            XCTAssertTrue(vm.actionErrorMessage?.contains("Delete rejected") == true)
+        }
+        vm.dismissActionError()
+
+        // Polling failure populates connectionErrorMessage and recovery clears it
+        client.shouldFailFetch = true
+        await vm.refresh()
+        XCTAssertTrue(vm.connectionErrorMessage?.contains("Connection lost") == true)
+        XCTAssertNil(vm.actionErrorMessage)
+
+        client.shouldFailFetch = false
+        await vm.refresh()
+        XCTAssertNil(vm.connectionErrorMessage)
+    }
 }

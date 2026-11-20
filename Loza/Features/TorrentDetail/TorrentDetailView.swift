@@ -11,6 +11,7 @@ import SwiftUI
 struct TorrentDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.topToastInset) private var topToastInset
     @Environment(AppEnvironment.self) private var environment: AppEnvironment?
 
     @State private var viewModel: TorrentDetailViewModel
@@ -50,20 +51,6 @@ struct TorrentDetailView: View {
 
     var body: some View {
         List {
-            // Error banner if any
-            if let error = viewModel.errorMessage {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(error)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
             // MARK: - Section «Статус»
             statusSection
 
@@ -83,6 +70,7 @@ struct TorrentDetailView: View {
             informationSection
         }
         .listStyle(.insetGrouped)
+        .contentMargins(.top, topToastInset > 0 ? topToastInset : nil, for: .scrollContent)
         .accessibilityIdentifier("torrentDetailView")
         .navigationTitle(viewModel.torrent.name)
         .navigationBarTitleDisplayMode(.inline)

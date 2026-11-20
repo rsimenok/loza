@@ -16,25 +16,32 @@ final class TorrentDetailViewModel {
 
     var torrent: Torrent
     var isLoading: Bool = false
-    private var localErrorMessage: String?
+    private var localActionErrorMessage: String?
     private var fallbackConnectionErrorMessage: String?
 
-    /// Error message displayed in the detail banner (local action/validation errors take precedence over shared connection errors).
-    var errorMessage: String? {
-        get {
-            if let localErrorMessage {
-                return localErrorMessage
-            }
-            if let environment {
-                return environment.connectionErrorMessage
-            }
-            return fallbackConnectionErrorMessage
+    /// Active server/network connection error shared across list and detail views when `environment` is attached.
+    var connectionErrorMessage: String? {
+        if let environment {
+            return environment.connectionErrorMessage
         }
+        return fallbackConnectionErrorMessage
+    }
+
+    /// Dismissible user-initiated action error (validation or failed action RPC).
+    var actionErrorMessage: String? {
+        if let environment {
+            return environment.actionErrorMessage
+        }
+        return localActionErrorMessage
+    }
+
+    /// Error message (action/validation errors take precedence over shared connection errors).
+    var errorMessage: String? {
+        get { actionErrorMessage ?? connectionErrorMessage }
         set {
-            localErrorMessage = newValue
+            setActionError(newValue)
             if newValue == nil {
-                fallbackConnectionErrorMessage = nil
-                environment?.connectionErrorMessage = nil
+                clearConnectionError()
             }
         }
     }
@@ -186,7 +193,7 @@ final class TorrentDetailViewModel {
     /// Dynamically adds a tag to the torrent with optimistic UI update and error rollback.
     func addTag(_ tag: String) async {
         guard let client = client else {
-            localErrorMessage = "Немає активного сервера"
+            setActionError("Немає активного сервера")
             return
         }
 
@@ -206,19 +213,19 @@ final class TorrentDetailViewModel {
         do {
             try await client.setTorrentLabels(id: torrent.id, labels: updatedLabels)
             pendingLabels = nil
-            clearErrors()
+            dismissActionError()
             onTagsChanged?(torrent.id, updatedLabels)
         } catch {
             pendingLabels = nil
             torrent.labels = previousLabels
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
         }
     }
 
     /// Dynamically removes a tag from the torrent with optimistic UI update and error rollback.
     func removeTag(_ tag: String) async {
         guard let client = client else {
-            localErrorMessage = "Немає активного сервера"
+            setActionError("Немає активного сервера")
             return
         }
 
@@ -232,12 +239,12 @@ final class TorrentDetailViewModel {
         do {
             try await client.setTorrentLabels(id: torrent.id, labels: updatedLabels)
             pendingLabels = nil
-            clearErrors()
+            dismissActionError()
             onTagsChanged?(torrent.id, updatedLabels)
         } catch {
             pendingLabels = nil
             torrent.labels = previousLabels
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
         }
     }
 
@@ -253,7 +260,7 @@ final class TorrentDetailViewModel {
     /// Starts or resumes the torrent.
     func start() async {
         guard let client = client else {
-            localErrorMessage = "Немає активного сервера"
+            setActionError("Немає активного сервера")
             return
         }
 
@@ -261,14 +268,14 @@ final class TorrentDetailViewModel {
         pendingStatus = targetStatus
         pendingStatusTimestamp = Date()
         torrent.status = targetStatus
-        localErrorMessage = nil
+        dismissActionError()
 
         do {
             try await client.startTorrents(ids: [torrent.id])
             await refresh()
         } catch {
             pendingStatus = nil
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
             await refresh()
         }
     }
@@ -276,7 +283,7 @@ final class TorrentDetailViewModel {
     /// Stops or pauses the torrent.
     func stop() async {
         guard let client = client else {
-            localErrorMessage = "Немає активного сервера"
+            setActionError("Немає активного сервера")
             return
         }
 
@@ -285,14 +292,14 @@ final class TorrentDetailViewModel {
         torrent.status = .stopped
         torrent.rateDownload = 0
         torrent.rateUpload = 0
-        localErrorMessage = nil
+        dismissActionError()
 
         do {
             try await client.stopTorrents(ids: [torrent.id])
             await refresh()
         } catch {
             pendingStatus = nil
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
             await refresh()
         }
     }
@@ -301,7 +308,7 @@ final class TorrentDetailViewModel {
     func delete(deleteLocalData: Bool) async throws {
         guard let client = client else {
             let error = TransmissionError.noActiveServer
-            localErrorMessage = error.localizedDescription
+            setActionError(error.localizedDescription)
             throw error
         }
 
@@ -309,9 +316,9 @@ final class TorrentDetailViewModel {
         do {
             try await client.removeTorrents(ids: [torrent.id], deleteLocalData: deleteLocalData)
             self.isDeleted = true
-            clearErrors()
+            dismissActionError()
         } catch {
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
             throw error
         }
     }
@@ -365,12 +372,12 @@ final class TorrentDetailViewModel {
         case .unchanged:
             return
         case .invalid(let reason):
-            localErrorMessage = reason
+            setActionError(reason)
             return
         }
 
         guard let client = client else {
-            localErrorMessage = TransmissionError.noActiveServer.localizedDescription
+            setActionError(TransmissionError.noActiveServer.localizedDescription)
             return
         }
 
@@ -400,14 +407,14 @@ final class TorrentDetailViewModel {
 
         do {
             try await client.renamePath(torrentId: torrent.id, path: path, name: validName)
-            clearErrors()
+            dismissActionError()
             HapticManager.shared.torrentRenamed()
             await refresh()
-            if errorMessage == nil {
+            if connectionErrorMessage == nil && actionErrorMessage == nil {
                 onTorrentRenamed?(torrent)
             }
         } catch {
-            setConnectionError(error.localizedDescription)
+            setActionError(error.localizedDescription)
             HapticManager.shared.notification(.error)
         }
     }
@@ -445,7 +452,7 @@ final class TorrentDetailViewModel {
                 }
                 self.torrent = updated
             }
-            clearErrors()
+            clearConnectionError()
         } catch is CancellationError {
             // Task was cancelled, do nothing
         } catch {
@@ -453,10 +460,24 @@ final class TorrentDetailViewModel {
         }
     }
 
-    private func setConnectionError(_ message: String) {
-        if localErrorMessage != nil {
-            localErrorMessage = nil
+    /// Dismisses any active user-initiated action error without clearing server connection state.
+    func dismissActionError() {
+        localActionErrorMessage = nil
+        environment?.dismissActionError()
+    }
+
+    private func setActionError(_ message: String?) {
+        if let environment {
+            environment.actionErrorMessage = message
+            if localActionErrorMessage != nil {
+                localActionErrorMessage = nil
+            }
+        } else {
+            localActionErrorMessage = message
         }
+    }
+
+    private func setConnectionError(_ message: String) {
         if let environment {
             if environment.connectionErrorMessage != message {
                 environment.connectionErrorMessage = message
@@ -469,10 +490,7 @@ final class TorrentDetailViewModel {
         }
     }
 
-    private func clearErrors() {
-        if localErrorMessage != nil {
-            localErrorMessage = nil
-        }
+    private func clearConnectionError() {
         if fallbackConnectionErrorMessage != nil {
             fallbackConnectionErrorMessage = nil
         }
