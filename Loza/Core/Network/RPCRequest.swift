@@ -61,7 +61,8 @@ nonisolated public struct TorrentGetArguments: Encodable, Sendable, Equatable {
         "percentDone", "totalSize", "eta", "errorString",
         "peersConnected", "peersSendingToUs", "peersGettingFromUs",
         "uploadedEver", "downloadedEver", "uploadRatio", "files",
-        "hashString", "addedDate", "downloadDir", "trackers", "labels"
+        "hashString", "addedDate", "downloadDir", "trackers", "labels",
+        "comment"
     ]
 
     public init(fields: [String] = TorrentGetArguments.defaultFields, ids: [Int]? = nil) {

@@ -32,6 +32,7 @@ final class MockClientTests: XCTestCase {
         XCTAssertEqual(ubuntu.status, .download)
         XCTAssertGreaterThan(ubuntu.rateDownload, 0)
         XCTAssertFalse(ubuntu.isCompleted)
+        XCTAssertEqual(ubuntu.commentURL?.absoluteString, "https://ubuntu.com/download/desktop")
 
         // 2. Fedora
         let fedora = try XCTUnwrap(torrents.first(where: { $0.id == 2 }))
@@ -39,11 +40,14 @@ final class MockClientTests: XCTestCase {
         XCTAssertEqual(fedora.status, .seed)
         XCTAssertEqual(fedora.percentDone, 1.0)
         XCTAssertTrue(fedora.isCompleted)
+        XCTAssertEqual(fedora.trimmedComment, "Official Fedora Workstation release")
+        XCTAssertNil(fedora.commentURL)
 
         // 3. Arch
         let arch = try XCTUnwrap(torrents.first(where: { $0.id == 3 }))
         XCTAssertTrue(arch.name.contains("archlinux"))
         XCTAssertEqual(arch.status, .stopped)
+        XCTAssertNil(arch.trimmedComment)
 
         // 4. LibreOffice
         let libre = try XCTUnwrap(torrents.first(where: { $0.id == 4 }))

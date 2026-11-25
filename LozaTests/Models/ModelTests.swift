@@ -367,4 +367,94 @@ struct ModelTests {
         #expect(!TorrentNameValidator.canSubmit(input: " old.iso ", currentBaseName: "old.iso"))
         #expect(TorrentNameValidator.canSubmit(input: " new.iso ", currentBaseName: "old.iso"))
     }
+
+    @Test func testTorrentCommentDecodingAndRoundTrip() throws {
+        let withCommentJSON = """
+        {
+            "id": 10,
+            "name": "Sample",
+            "comment": "https://toloka.to/p2138405"
+        }
+        """.data(using: .utf8)!
+        let decodedWithComment = try JSONDecoder().decode(Torrent.self, from: withCommentJSON)
+        #expect(decodedWithComment.comment == "https://toloka.to/p2138405")
+
+        let roundTrippedData = try JSONEncoder().encode(decodedWithComment)
+        let roundTripped = try JSONDecoder().decode(Torrent.self, from: roundTrippedData)
+        #expect(roundTripped.comment == "https://toloka.to/p2138405")
+
+        let missingCommentJSON = """
+        {
+            "id": 11,
+            "name": "Missing"
+        }
+        """.data(using: .utf8)!
+        let decodedMissing = try JSONDecoder().decode(Torrent.self, from: missingCommentJSON)
+        #expect(decodedMissing.comment == "")
+
+        let nullCommentJSON = """
+        {
+            "id": 12,
+            "name": "Null",
+            "comment": null
+        }
+        """.data(using: .utf8)!
+        let decodedNull = try JSONDecoder().decode(Torrent.self, from: nullCommentJSON)
+        #expect(decodedNull.comment == "")
+    }
+
+    @Test func testTorrentCommentURLDetection() {
+        let directURL = Torrent(id: 1, name: "A", comment: "https://toloka.to/p2138405")
+        #expect(directURL.trimmedComment == "https://toloka.to/p2138405")
+        #expect(directURL.commentURL?.absoluteString == "https://toloka.to/p2138405")
+
+        let paddedURL = Torrent(id: 2, name: "B", comment: "  https://ubuntu.com/download/desktop \n")
+        #expect(paddedURL.trimmedComment == "https://ubuntu.com/download/desktop")
+        #expect(paddedURL.commentURL?.absoluteString == "https://ubuntu.com/download/desktop")
+
+        let embeddedURL = Torrent(id: 3, name: "C", comment: "Release: http://example.org/t/42 — enjoy")
+        #expect(embeddedURL.trimmedComment == "Release: http://example.org/t/42 — enjoy")
+        #expect(embeddedURL.commentURL?.absoluteString == "http://example.org/t/42")
+
+        let plainText = Torrent(id: 4, name: "D", comment: "Created by mktorrent 1.1")
+        #expect(plainText.trimmedComment == "Created by mktorrent 1.1")
+        #expect(plainText.commentURL == nil)
+
+        let filenameText = Torrent(id: 5, name: "E", comment: "ubuntu-24.04.iso")
+        #expect(filenameText.trimmedComment == "ubuntu-24.04.iso")
+        #expect(filenameText.commentURL == nil)
+
+        let nonHTTPSchemes = [
+            Torrent(id: 6, name: "F", comment: "ftp://files.example.com/a.iso"),
+            Torrent(id: 7, name: "G", comment: "mailto:user@example.com"),
+            Torrent(id: 8, name: "H", comment: "file:///tmp/a")
+        ]
+        for torrent in nonHTTPSchemes {
+            #expect(torrent.trimmedComment != nil)
+            #expect(torrent.commentURL == nil)
+        }
+
+        let empty = Torrent(id: 9, name: "I", comment: "")
+        #expect(empty.trimmedComment == nil)
+        #expect(empty.commentURL == nil)
+
+        let whitespaceOnly = Torrent(id: 10, name: "J", comment: "   \n\t")
+        #expect(whitespaceOnly.trimmedComment == nil)
+        #expect(whitespaceOnly.commentURL == nil)
+    }
+
+    @Test func testTorrentCommentURLRequiresExplicitHTTPScheme() {
+        for text in ["README.md", "archive.zip", "clip.mov", "install.sh", "script.py", "episode.tv", "site.io", "main.ai", "README.com"] {
+            let torrent = Torrent(id: 20, name: "K", comment: text)
+            #expect(torrent.trimmedComment == text)
+            #expect(torrent.commentURL == nil, "Text '\(text)' without explicit scheme should not become a synthesized URL")
+        }
+
+        let bareDomainBeforeRealURL = Torrent(
+            id: 21,
+            name: "L",
+            comment: "See site.io — https://toloka.to/p2138405"
+        )
+        #expect(bareDomainBeforeRealURL.commentURL?.absoluteString == "https://toloka.to/p2138405")
+    }
 }

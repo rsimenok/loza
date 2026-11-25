@@ -551,6 +551,21 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
+### `[TC-DET-012]` Torrent Comment Display and External Link Opening
+- **Type / Priority:** `Regression`
+- **Preconditions:** `TorrentDetailView` open for a torrent.
+- **Steps:**
+  1. Scroll down to the "Information" ("Інформація") section for a torrent whose `.torrent` metadata `comment` contains an `http`/`https` URL (e.g. `https://ubuntu.com/download/desktop` or a tracker release URL).
+  2. Tap the **Comment** ("Коментар") value, or long-press it to open the context menu.
+  3. Inspect a torrent whose `comment` contains plain non-URL text (e.g. `"Official Fedora Workstation release"`).
+  4. Inspect a torrent whose `comment` is empty or whitespace-only.
+- **Expected Result:**
+  - When `comment` contains a valid `http`/`https` URL, the **Comment** row renders the text as a clickable link with an external-link icon (`arrow.up.right.square`); tapping it opens the URL in the external browser (Safari), and long-pressing offers **"Copy Comment"** ("Копіювати коментар").
+  - When `comment` contains plain text without an `http`/`https` URL, the **Comment** row renders as non-clickable selectable text.
+  - When `comment` is empty, whitespace-only, or omitted by the server, the **Comment** row is omitted from the "Information" section.
+
+---
+
 ## 6. Add Torrent Flows (`TC-ADD`)
 
 ### `[TC-ADD-001]` Present Add Torrent Sheet

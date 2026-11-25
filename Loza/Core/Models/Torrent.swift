@@ -47,6 +47,7 @@ nonisolated public struct Torrent: Identifiable, Codable, Sendable, Equatable, H
     public var downloadDir: String?
     public var trackers: [TorrentTracker]
     public var labels: [String]
+    public var comment: String
 
     public init(
         id: Int,
@@ -69,7 +70,8 @@ nonisolated public struct Torrent: Identifiable, Codable, Sendable, Equatable, H
         addedDate: Date? = nil,
         downloadDir: String? = nil,
         trackers: [TorrentTracker] = [],
-        labels: [String] = []
+        labels: [String] = [],
+        comment: String = ""
     ) {
         self.id = id
         self.name = name
@@ -92,6 +94,7 @@ nonisolated public struct Torrent: Identifiable, Codable, Sendable, Equatable, H
         self.downloadDir = downloadDir
         self.trackers = trackers
         self.labels = labels
+        self.comment = comment
     }
 
     enum CodingKeys: String, CodingKey {
@@ -116,6 +119,7 @@ nonisolated public struct Torrent: Identifiable, Codable, Sendable, Equatable, H
         case downloadDir
         case trackers
         case labels
+        case comment
     }
 
     public init(from decoder: Decoder) throws {
@@ -156,6 +160,7 @@ nonisolated public struct Torrent: Identifiable, Codable, Sendable, Equatable, H
         self.downloadDir = try container.decodeIfPresent(String.self, forKey: .downloadDir)
         self.trackers = try container.decodeIfPresent([TorrentTracker].self, forKey: .trackers) ?? []
         self.labels = try container.decodeIfPresent([String].self, forKey: .labels) ?? []
+        self.comment = try container.decodeIfPresent(String.self, forKey: .comment) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -183,9 +188,44 @@ nonisolated public struct Torrent: Identifiable, Codable, Sendable, Equatable, H
         try container.encodeIfPresent(downloadDir, forKey: .downloadDir)
         try container.encode(trackers, forKey: .trackers)
         try container.encode(labels, forKey: .labels)
+        try container.encode(comment, forKey: .comment)
     }
 
     // MARK: - Computed Properties & Formatters
+
+    /// Trimmed torrent comment metadata, or `nil` when empty or whitespace-only.
+    var trimmedComment: String? {
+        let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// First explicit `http://` or `https://` URL found in `comment`, if any.
+    var commentURL: URL? {
+        guard let trimmed = trimmedComment,
+              trimmed.range(of: "http://", options: .caseInsensitive) != nil
+                || trimmed.range(of: "https://", options: .caseInsensitive) != nil,
+              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return nil
+        }
+
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        let matches = detector.matches(in: trimmed, options: [], range: range)
+
+        for match in matches {
+            guard let url = match.url,
+                  let matchRange = Range(match.range, in: trimmed) else {
+                continue
+            }
+            let matchedText = trimmed[matchRange].lowercased()
+            guard matchedText.hasPrefix("http://") || matchedText.hasPrefix("https://"),
+                  let host = url.host,
+                  !host.isEmpty else {
+                continue
+            }
+            return url
+        }
+        return nil
+    }
 
     /// All tracker hostnames extracted from all announce URLs and primaryTrackerHost
     public var trackerHosts: Set<String> {

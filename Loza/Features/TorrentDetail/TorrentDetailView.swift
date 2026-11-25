@@ -445,6 +445,51 @@ struct TorrentDetailView: View {
                 Label("Tracker", systemImage: "globe")
             }
 
+            if let comment = viewModel.torrent.trimmedComment {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "text.bubble")
+                        .font(.body)
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 24, alignment: .center)
+                        .padding(.top, 1)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Comment")
+                            .font(.body)
+                            .foregroundStyle(.primary)
+
+                        if let commentURL = viewModel.torrent.commentURL {
+                            Link(destination: commentURL) {
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text(comment)
+                                        .font(.subheadline)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.caption)
+                                        .padding(.top, 2)
+                                }
+                            }
+                            .contextMenu {
+                                Button {
+                                    UIPasteboard.general.string = comment
+                                    HapticManager.shared.impact(.light)
+                                } label: {
+                                    Label("Copy Comment", systemImage: "doc.on.doc")
+                                }
+                            }
+                        } else {
+                            Text(comment)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "folder")
                     .font(.body)

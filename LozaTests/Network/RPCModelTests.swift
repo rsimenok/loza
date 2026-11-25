@@ -115,6 +115,10 @@ final class RPCModelTests: XCTestCase {
         XCTAssertEqual(arguments["name"] as? String, "Episode 01.mkv")
     }
 
+    func testTorrentGetDefaultFieldsIncludesComment() {
+        XCTAssertTrue(TorrentGetArguments.defaultFields.contains("comment"))
+    }
+
     func testTransmissionErrorDescriptionsAndSuggestions() {
         let errors: [TransmissionError] = [
             .invalidURL,

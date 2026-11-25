@@ -70,7 +70,8 @@ struct LocalizationAndHapticsTests {
             "Tracker", "Location", "Download Location", "Default (Server Settings)",
             "Reset Filters", "Folders", "Tags", "Trackers", "Filters", "No Torrents Found", "No torrents match the selected filters.",
             "Add tag...", "Suggested Tags",
-            "Rename", "Rename Torrent", "Rename File", "New Name", "Enter a new name for \"%@\".", "Name cannot be empty or contain '/'."
+            "Rename", "Rename Torrent", "Rename File", "New Name", "Enter a new name for \"%@\".", "Name cannot be empty or contain '/'.",
+            "Comment", "Copy Comment"
         ]
 
         for key in requiredKeys {

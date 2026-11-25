@@ -55,7 +55,8 @@ public final class MockTransmissionClient: TransmissionClientProtocol, @unchecke
                     )
                 ],
                 hashString: "2b826507024190c7ef2364c1f6b5b5be3d0fa8ef",
-                addedDate: Date(timeIntervalSince1970: 1730190000)
+                addedDate: Date(timeIntervalSince1970: 1730190000),
+                comment: "https://ubuntu.com/download/desktop"
             ),
             // 2. Fedora 40 Workstation (seeding, 100%)
             Torrent(
@@ -85,7 +86,8 @@ public final class MockTransmissionClient: TransmissionClientProtocol, @unchecke
                     )
                 ],
                 hashString: "9c372b14e6d421a1bc36ef114b3f885e3e3b97b0",
-                addedDate: Date(timeIntervalSince1970: 1730100000)
+                addedDate: Date(timeIntervalSince1970: 1730100000),
+                comment: "Official Fedora Workstation release"
             ),
             // 3. Arch Linux (paused / stopped, ~42%)
             Torrent(
