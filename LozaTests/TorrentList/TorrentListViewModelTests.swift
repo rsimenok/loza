@@ -7,6 +7,8 @@
 
 import XCTest
 import SwiftUI
+import Observation
+import os
 @testable import Loza
 
 @MainActor
@@ -96,6 +98,174 @@ final class TorrentListViewModelTests: XCTestCase {
     }
 
     // MARK: - Filter Tests
+
+    private func makeLargeServerTorrents() -> [Torrent] {
+        (0..<350).map { index in
+            Torrent(
+                id: index,
+                name: "Ubuntu \(index)",
+                status: .download,
+                downloadDir: "/downloads/folder\(index % 50)",
+                trackers: [TorrentTracker(id: 1, announce: "https://torrent.ubuntu.com/announce")],
+                labels: ["Linux"]
+            )
+        }
+    }
+
+    func testTransferUpdatesDoNotInvalidateFilterOptionsOrCounts() {
+        let vm = TorrentListViewModel()
+        vm.torrents = makeLargeServerTorrents()
+        let invalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = vm.availableFolders
+            _ = vm.availableTags
+            _ = vm.availableTrackers
+            _ = vm.count(forFolder: "/downloads/folder0")
+            _ = vm.count(forStatus: .downloading)
+            _ = vm.count(forTag: "Linux")
+            _ = vm.count(forTracker: "torrent.ubuntu.com")
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
+
+        var updated = vm.torrents
+        for index in updated.indices {
+            updated[index].rateDownload = 1_000_000
+            updated[index].percentDone = 0.5
+        }
+        vm.torrents = updated
+
+        XCTAssertFalse(invalidated.withLock { $0 })
+        XCTAssertEqual(vm.availableFolders.count, 50)
+        XCTAssertEqual(vm.count(forFolder: "/downloads/folder0"), 7)
+        XCTAssertEqual(vm.count(forStatus: .downloading), 350)
+        XCTAssertEqual(vm.filteredTorrents.first?.rateDownload, 1_000_000)
+    }
+
+    func testPollingPreservesFolderSelectionWhenTorrentsExchangeDirectories() async {
+        let original = [
+            Torrent(id: 1, name: "Ubuntu", downloadDir: "/downloads/Linux"),
+            Torrent(id: 2, name: "LibreOffice", downloadDir: "/downloads/Apps")
+        ]
+        let client = MockTransmissionClient(initialTorrents: original, simulatedDelayNanoseconds: 0)
+        let vm = TorrentListViewModel(client: client)
+        await vm.pollOnce()
+        vm.selectedFolders = ["/downloads/Linux"]
+
+        var updated = original
+        updated[0].downloadDir = "/downloads/Apps"
+        updated[1].downloadDir = "/downloads/Linux"
+        client.setTorrents(updated)
+        await vm.pollOnce()
+
+        XCTAssertEqual(vm.selectedFolders, ["/downloads/Linux"])
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [2])
+        XCTAssertEqual(vm.count(forFolder: "/downloads/Linux"), 1)
+    }
+
+    func testLargeServerFilterReadPerformance() {
+        let vm = TorrentListViewModel()
+        vm.torrents = makeLargeServerTorrents()
+        measure {
+            var total = 0
+            for _ in 0..<10 {
+                for folder in vm.availableFolders {
+                    total += vm.count(forFolder: folder.path)
+                }
+                for status in TorrentStatusCategory.allCases {
+                    total += vm.count(forStatus: status)
+                }
+                for tag in vm.availableTags {
+                    total += vm.count(forTag: tag)
+                }
+                for tracker in vm.availableTrackers {
+                    total += vm.count(forTracker: tracker)
+                }
+                total += vm.filteredTorrents.count
+            }
+            XCTAssertEqual(total, 17_500)
+        }
+    }
+
+    func testPreparedFilterMetadataRefreshesAfterInPlaceEdits() {
+        let vm = TorrentListViewModel()
+        vm.torrents = [Torrent(id: 1, name: "Ubuntu", downloadDir: "/downloads/Linux")]
+        vm.selectedFolders = ["/downloads/Linux"]
+
+        vm.torrents[0] = Torrent(
+            id: 1,
+            name: "Ubuntu",
+            status: .download,
+            errorString: "Tracker unavailable",
+            downloadDir: " /downloads/Distros/// ",
+            trackers: [
+                TorrentTracker(id: 1, announce: "https://torrent.ubuntu.com/announce"),
+                TorrentTracker(id: 2, announce: "https://torrent.ubuntu.com/other")
+            ],
+            labels: ["Linux", "Linux", " Linux ", " "]
+        )
+
+        XCTAssertTrue(vm.selectedFolders.isEmpty)
+        XCTAssertEqual(vm.availableFolders, [TorrentFolderOption(path: "/downloads/Distros", title: "Distros")])
+        XCTAssertEqual(vm.availableTags, ["Linux"])
+        XCTAssertEqual(vm.availableTrackers, ["torrent.ubuntu.com"])
+        XCTAssertEqual(vm.count(forFolder: "/downloads/Linux"), 0)
+        XCTAssertEqual(vm.count(forFolder: "/downloads/Distros"), 1)
+        XCTAssertEqual(vm.count(forTag: "Linux"), 1)
+        XCTAssertEqual(vm.count(forTag: " Linux "), 1)
+        XCTAssertEqual(vm.count(forTracker: "torrent.ubuntu.com"), 1)
+        XCTAssertEqual(vm.count(forStatus: .downloading), 1)
+        XCTAssertEqual(vm.count(forStatus: .error), 1)
+        XCTAssertEqual(vm.count(forStatus: .paused), 0)
+
+        vm.torrents.removeAll()
+        XCTAssertTrue(vm.availableFolders.isEmpty)
+        XCTAssertTrue(vm.availableTags.isEmpty)
+        XCTAssertTrue(vm.availableTrackers.isEmpty)
+        XCTAssertTrue(vm.filteredTorrents.isEmpty)
+        XCTAssertEqual(vm.count(forTag: "Linux"), 0)
+        XCTAssertEqual(vm.count(forStatus: .downloading), 0)
+    }
+
+    func testCachedResultsFollowLargeServerSelectionsSearchRenamesAndReordering() {
+        let vm = TorrentListViewModel()
+        vm.torrents = makeLargeServerTorrents()
+        vm.selectedFolders = ["/downloads/folder0"]
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [0, 50, 100, 150, 200, 250, 300])
+        vm.searchQuery = " Ubuntu 100 "
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [100])
+
+        var renamed = vm.torrents[100]
+        renamed.name = "Fedora"
+        vm.applyRenamedTorrent(renamed)
+        XCTAssertTrue(vm.filteredTorrents.isEmpty)
+        vm.searchQuery = ""
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [100, 0, 50, 150, 200, 250, 300])
+        vm.torrents.reverse()
+        XCTAssertEqual(vm.filteredTorrents.map(\.id), [100, 0, 50, 150, 200, 250, 300])
+
+        vm.resetFilters()
+        XCTAssertEqual(vm.filteredTorrents.count, 350)
+        XCTAssertEqual(vm.filteredTorrents.first?.id, 100)
+    }
+
+    func testUnchangedPollDoesNotInvalidatePreparedResults() async {
+        let client = MockTransmissionClient(initialTorrents: makeLargeServerTorrents(), simulatedDelayNanoseconds: 0)
+        let vm = TorrentListViewModel(client: client)
+        await vm.pollOnce()
+        let invalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = vm.filteredTorrents
+            _ = vm.availableFolders
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
+
+        await vm.pollOnce()
+
+        XCTAssertFalse(invalidated.withLock { $0 })
+        XCTAssertEqual(vm.filteredTorrents.count, 350)
+    }
 
     func testFilterImplicitAll() {
         let mock = MockTransmissionClient(simulatedDelayNanoseconds: 0)

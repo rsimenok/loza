@@ -81,6 +81,11 @@ struct TorrentFolderOption: Identifiable, Hashable, Sendable {
     /// Builds sorted folder filter options from torrents, disambiguating colliding leaf names with parent segments.
     static func options(from torrents: [Torrent]) -> [TorrentFolderOption] {
         let uniquePaths = Set(torrents.compactMap { normalize($0.downloadDir) })
+        return options(normalizedPaths: uniquePaths)
+    }
+
+    /// Builds display names from paths that have already been normalized by the filter index.
+    static func options(normalizedPaths uniquePaths: Set<String>) -> [TorrentFolderOption] {
         guard !uniquePaths.isEmpty else { return [] }
 
         var segmentsByPath: [String: [String]] = [:]
@@ -136,5 +141,62 @@ struct TorrentFolderOption: Identifiable, Hashable, Sendable {
                 }
                 return comparison == .orderedAscending
             }
+    }
+}
+
+/// Prepared filter metadata. Reading a row's count never scans the torrent array.
+struct TorrentFilterIndex: Equatable {
+    struct Entry: Equatable {
+        let folder: String?
+        let tags: Set<String>
+        let trackers: Set<String>
+    }
+
+    var entries: [Entry] = []
+    var folders: [TorrentFolderOption] = []
+    var tags: [String] = []
+    var trackers: [String] = []
+    var statusCounts: [TorrentStatusCategory: Int] = [:]
+    var folderCounts: [String: Int] = [:]
+    var tagCounts: [String: Int] = [:]
+    var trackerCounts: [String: Int] = [:]
+
+    init(torrents: [Torrent] = []) {
+        entries.reserveCapacity(torrents.count)
+        var availableTags = Set<String>()
+        var availableTrackers = Set<String>()
+
+        for torrent in torrents {
+            let folder = TorrentFolderOption.normalize(torrent.downloadDir)
+            let tags = Set(torrent.labels)
+            let trackers = torrent.trackerHosts
+            entries.append(Entry(folder: folder, tags: tags, trackers: trackers))
+
+            if let folder {
+                folderCounts[folder, default: 0] += 1
+            }
+            for status in TorrentStatusCategory.allCases where status.matches(torrent) {
+                statusCounts[status, default: 0] += 1
+            }
+            for tag in tags {
+                // Count each torrent once per raw label, preserving existing matching semantics.
+                tagCounts[tag, default: 0] += 1
+                let title = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty {
+                    availableTags.insert(title)
+                }
+            }
+            for tracker in trackers {
+                trackerCounts[tracker, default: 0] += 1
+                let title = tracker.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty {
+                    availableTrackers.insert(title)
+                }
+            }
+        }
+
+        folders = TorrentFolderOption.options(normalizedPaths: Set(folderCounts.keys))
+        tags = availableTags.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        trackers = availableTrackers.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }

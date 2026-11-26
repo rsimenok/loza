@@ -16,7 +16,7 @@ final class TorrentListViewModel {
 
     var torrents: [Torrent] = [] {
         didSet {
-            pruneStaleFilters()
+            updateDerivedData(previousTorrents: oldValue)
         }
     }
     var sessionStats: SessionStats?
@@ -45,11 +45,25 @@ final class TorrentListViewModel {
             }
         }
     }
-    var selectedStatuses: Set<TorrentStatusCategory> = []
-    var selectedFolders: Set<String> = []
-    var selectedTags: Set<String> = []
-    var selectedTrackers: Set<String> = []
-    var searchQuery: String = ""
+    var selectedStatuses: Set<TorrentStatusCategory> = [] {
+        didSet { if oldValue != selectedStatuses { updateFilteredTorrents() } }
+    }
+    var selectedFolders: Set<String> = [] {
+        didSet { if oldValue != selectedFolders { updateFilteredTorrents() } }
+    }
+    var selectedTags: Set<String> = [] {
+        didSet { if oldValue != selectedTags { updateFilteredTorrents() } }
+    }
+    var selectedTrackers: Set<String> = [] {
+        didSet { if oldValue != selectedTrackers { updateFilteredTorrents() } }
+    }
+    var searchQuery: String = "" {
+        didSet { if oldValue != searchQuery { updateFilteredTorrents() } }
+    }
+    private(set) var filteredTorrents: [Torrent] = []
+    private var filterIndex = TorrentFilterIndex()
+    @ObservationIgnored private var sortedTorrentIndices: [Int] = []
+    @ObservationIgnored private var isUpdatingFilters = false
     var torrentToDelete: Torrent?
     var showDeleteConfirmation: Bool = false
     private var localRenamingTorrentId: Int?
@@ -131,77 +145,90 @@ final class TorrentListViewModel {
 
     /// Unique, sorted folder options derived from loaded torrents' normalized `downloadDir` values.
     var availableFolders: [TorrentFolderOption] {
-        TorrentFolderOption.options(from: torrents)
+        filterIndex.folders
     }
 
     /// Unique, non-empty, sorted tags collected from all loaded torrents.
     var availableTags: [String] {
-        let allTags = torrents
-            .flatMap { $0.labels }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return Array(Set(allTags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        filterIndex.tags
     }
 
     /// Unique, non-empty, sorted tracker hostnames collected from all loaded torrents.
     var availableTrackers: [String] {
-        let allTrackers = torrents
-            .flatMap { $0.trackerHosts }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return Array(Set(allTrackers)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        filterIndex.trackers
     }
 
-    /// Filtered list of torrents based on selectedStatuses, selectedFolders, selectedTags, selectedTrackers, and searchQuery, sorted by name.
-    var filteredTorrents: [Torrent] {
+    /// Prepare metadata only when filter inputs change, and sort only when names or order change.
+    private func updateDerivedData(previousTorrents: [Torrent]) {
+        let sameOrderAndNames = torrents.count == previousTorrents.count && zip(torrents, previousTorrents).allSatisfy {
+            $0.id == $1.id && $0.name == $1.name
+        }
+        if !sameOrderAndNames {
+            sortedTorrentIndices = torrents.indices.sorted { lhs, rhs in
+                let comparison = torrents[lhs].name.localizedStandardCompare(torrents[rhs].name)
+                return comparison == .orderedSame ? torrents[lhs].id < torrents[rhs].id : comparison == .orderedAscending
+            }
+        }
+
+        let sameFilterInputs = torrents.count == previousTorrents.count && zip(torrents, previousTorrents).allSatisfy {
+            $0.id == $1.id && $0.status == $1.status && $0.errorString == $1.errorString &&
+            $0.downloadDir == $1.downloadDir && $0.labels == $1.labels && $0.trackers == $1.trackers
+        }
+        if !sameFilterInputs {
+            let updatedIndex = TorrentFilterIndex(torrents: torrents)
+            if filterIndex != updatedIndex {
+                filterIndex = updatedIndex
+            }
+            isUpdatingFilters = true
+            pruneStaleFilters()
+            isUpdatingFilters = false
+        }
+        updateFilteredTorrents()
+    }
+
+    /// Materialize the list once per data/selection change; view reads only return the stored result.
+    private func updateFilteredTorrents() {
+        guard !isUpdatingFilters else { return }
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return torrents
-            .filter { torrent in
-                let matchesStatus = selectedStatuses.isEmpty || selectedStatuses.contains { $0.matches(torrent) }
-                guard matchesStatus else { return false }
+        filteredTorrents = sortedTorrentIndices.compactMap { index in
+            let torrent = torrents[index]
+            let entry = filterIndex.entries[index]
+            let matchesStatus = selectedStatuses.isEmpty || selectedStatuses.contains { $0.matches(torrent) }
+            guard matchesStatus else { return nil }
 
-                let matchesFolder = selectedFolders.isEmpty || (TorrentFolderOption.normalize(torrent.downloadDir).map { selectedFolders.contains($0) } ?? false)
-                guard matchesFolder else { return false }
+            let matchesFolder = selectedFolders.isEmpty || (entry.folder.map { selectedFolders.contains($0) } ?? false)
+            guard matchesFolder else { return nil }
 
-                let matchesTags = selectedTags.isEmpty || !Set(torrent.labels).isDisjoint(with: selectedTags)
-                guard matchesTags else { return false }
+            let matchesTags = selectedTags.isEmpty || !entry.tags.isDisjoint(with: selectedTags)
+            guard matchesTags else { return nil }
 
-                let matchesTrackers = selectedTrackers.isEmpty || !torrent.trackerHosts.isDisjoint(with: selectedTrackers)
-                guard matchesTrackers else { return false }
+            let matchesTrackers = selectedTrackers.isEmpty || !entry.trackers.isDisjoint(with: selectedTrackers)
+            guard matchesTrackers else { return nil }
 
-                if !trimmedQuery.isEmpty {
-                    return torrent.name.localizedCaseInsensitiveContains(trimmedQuery)
-                }
-                return true
-            }
-            .sorted { lhs, rhs in
-                let comparison = lhs.name.localizedStandardCompare(rhs.name)
-                if comparison == .orderedSame {
-                    return lhs.id < rhs.id
-                }
-                return comparison == .orderedAscending
-            }
+            guard trimmedQuery.isEmpty || torrent.name.localizedCaseInsensitiveContains(trimmedQuery) else { return nil }
+            return torrent
+        }
     }
 
     /// Returns the number of torrents matching the given status category.
     func count(forStatus status: TorrentStatusCategory) -> Int {
-        torrents.filter { status.matches($0) }.count
+        filterIndex.statusCounts[status, default: 0]
     }
 
     /// Returns the number of torrents whose normalized `downloadDir` matches the given folder path.
     func count(forFolder path: String) -> Int {
-        torrents.filter { TorrentFolderOption.normalize($0.downloadDir) == path }.count
+        filterIndex.folderCounts[path, default: 0]
     }
 
     /// Returns the number of torrents containing the given tag.
     func count(forTag tag: String) -> Int {
-        torrents.filter { $0.labels.contains(tag) }.count
+        filterIndex.tagCounts[tag, default: 0]
     }
 
     /// Returns the number of torrents associated with the given tracker hostname.
     func count(forTracker tracker: String) -> Int {
-        torrents.filter { $0.trackerHosts.contains(tracker) }.count
+        filterIndex.trackerCounts[tracker, default: 0]
     }
 
     // MARK: - Filter Actions
@@ -236,10 +263,13 @@ final class TorrentListViewModel {
 
     /// Resets all status, folder, tag, and tracker filters.
     func resetFilters() {
+        isUpdatingFilters = true
         selectedStatuses.removeAll()
         selectedFolders.removeAll()
         selectedTags.removeAll()
         selectedTrackers.removeAll()
+        isUpdatingFilters = false
+        updateFilteredTorrents()
     }
 
     /// Updates labels for a specific torrent in memory and prunes stale filters.
@@ -262,7 +292,7 @@ final class TorrentListViewModel {
             return
         }
 
-        Self.prune(&selectedFolders, to: Set(torrents.compactMap { TorrentFolderOption.normalize($0.downloadDir) }))
+        Self.prune(&selectedFolders, to: Set(filterIndex.folderCounts.keys))
         Self.prune(&selectedTags, to: Set(availableTags))
         Self.prune(&selectedTrackers, to: Set(availableTrackers))
     }
@@ -362,14 +392,9 @@ final class TorrentListViewModel {
                 }
             }
 
-            if self.torrents.count != newTorrents.count || self.torrents.map(\.id) != newTorrents.map(\.id) {
+            // Apply one complete snapshot so observers and filter pruning never see a partial poll.
+            if self.torrents != newTorrents {
                 self.torrents = newTorrents
-            } else {
-                for index in newTorrents.indices {
-                    if self.torrents[index] != newTorrents[index] {
-                        self.torrents[index] = newTorrents[index]
-                    }
-                }
             }
             if self.sessionStats != newStats {
                 self.sessionStats = newStats
@@ -484,9 +509,11 @@ final class TorrentListViewModel {
         guard let client = client else { return }
         pendingStatusByTorrentId[id] = (.stopped, Date())
         if let index = torrents.firstIndex(where: { $0.id == id }) {
-            torrents[index].status = .stopped
-            torrents[index].rateDownload = 0
-            torrents[index].rateUpload = 0
+            var updated = torrents[index]
+            updated.status = .stopped
+            updated.rateDownload = 0
+            updated.rateUpload = 0
+            torrents[index] = updated
         }
         do {
             try await client.stopTorrents(ids: [id])

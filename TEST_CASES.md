@@ -322,6 +322,23 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
+### `[TC-LST-012]` Large Server Filter Presentation & Polling
+- **Type / Priority:** `Regression`
+- **Preconditions:** Active server with at least 350 legal demo torrents in 50 distinct download folders, including active transfers. Exercise on the affected iPhone/iOS version as well as a current simulator.
+- **Steps:**
+  1. After loading the list, repeatedly open and close the filter popover by tapping outside it, without selecting a filter. Repeat while polling updates progress and speeds.
+  2. Scroll through all folder options and verify each counter against the server; equivalent paths with trailing slashes must share a count.
+  3. Select one folder, combine it with a status/tag/tracker filter and search, then clear the search and reset filters.
+  4. With a folder selected, move its last torrent to another folder on the server while moving a different torrent into the selected folder before the next poll.
+  5. Rename a matching torrent and change its labels/directory on the server; allow polling to refresh. Finally remove every torrent in a selected folder and refresh.
+- **Expected Result:**
+  - Opening, scrolling and closing remain responsive with no crash; record any remaining UIKit transition crash separately from computational performance results.
+  - Transfer-only updates refresh torrent rows without invalidating the prepared filter options or counters. Counters count torrents, not repeated labels or tracker URLs.
+  - Selection, search and reset update the naturally sorted list immediately; renames, server reordering and metadata changes do not leave cached results stale.
+  - A folder that exists in the final poll snapshot remains selected even if ownership changes between torrents; a genuinely disappeared folder is pruned.
+
+---
+
 ## 4. Torrent Operations & Actions (`TC-ACT`)
 
 ### `[TC-ACT-001]` Resume Paused Torrent
