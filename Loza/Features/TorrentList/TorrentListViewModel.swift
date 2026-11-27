@@ -48,9 +48,6 @@ final class TorrentListViewModel {
     var selectedStatuses: Set<TorrentStatusCategory> = [] {
         didSet { if oldValue != selectedStatuses { updateFilteredTorrents() } }
     }
-    var selectedFolders: Set<String> = [] {
-        didSet { if oldValue != selectedFolders { updateFilteredTorrents() } }
-    }
     var selectedTags: Set<String> = [] {
         didSet { if oldValue != selectedTags { updateFilteredTorrents() } }
     }
@@ -64,7 +61,35 @@ final class TorrentListViewModel {
     private var filterIndex = TorrentFilterIndex()
     @ObservationIgnored private var sortedTorrentIndices: [Int] = []
     @ObservationIgnored private var isUpdatingFilters = false
+    private let preferences: UserDefaults
+    static let groupingPreferenceKey = "torrentList.groupByFolders"
+    var isFolderGroupingEnabled: Bool = false {
+        didSet {
+            guard oldValue != isFolderGroupingEnabled else { return }
+            preferences.set(isFolderGroupingEnabled, forKey: Self.groupingPreferenceKey)
+            if !isFolderGroupingEnabled { currentFolderID = .root; cancelFolderDeletion() }
+            updateFolderPresentation()
+        }
+    }
+    private(set) var currentFolderID: TorrentFolderID = .root
+    private(set) var folderRows: [TorrentFolderRow] = []
+    private(set) var displayedTorrents: [Torrent] = []
+    private(set) var folderBreadcrumbs: [TorrentFolderBreadcrumb] = []
+    private(set) var pendingFolderDeletion: PendingFolderDeletion?
+    @ObservationIgnored private var folderTree = TorrentFolderTree()
+    @ObservationIgnored private var directorySignature: [Int: TorrentFolderID] = [:]
+    @ObservationIgnored private var standaloneGeneration = UUID()
+    @ObservationIgnored private var pollRevision: UInt64 = 0
+    @ObservationIgnored private var lastAppliedPollRevision: UInt64 = 0
+    private let localOperations = TorrentOperationRegistry()
+    var operationRegistry: TorrentOperationRegistry { environment?.torrentOperations ?? localOperations }
+    var serverGeneration: UUID { environment?.clientUpdateToken ?? standaloneGeneration }
+    var hasActiveSearch: Bool { !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var filterSelection: TorrentFilterSelection {
+        .init(statuses: selectedStatuses, tags: selectedTags, trackers: selectedTrackers)
+    }
     var torrentToDelete: Torrent?
+    private(set) var torrentDeletionGeneration: UUID?
     var showDeleteConfirmation: Bool = false
     private var localRenamingTorrentId: Int?
 
@@ -125,11 +150,15 @@ final class TorrentListViewModel {
     init(
         client: TransmissionClientProtocol? = nil,
         environment: AppEnvironment? = nil,
-        pollingInterval: TimeInterval = 2.5
+        pollingInterval: TimeInterval = 2.5,
+        preferences: UserDefaults = .standard
     ) {
         self.explicitClient = client
         self.environment = environment
         self.pollingInterval = pollingInterval
+        self.preferences = preferences
+        self.isFolderGroupingEnabled = preferences.bool(forKey: Self.groupingPreferenceKey)
+        localOperations.reset(for: standaloneGeneration)
     }
 
     deinit {
@@ -140,12 +169,7 @@ final class TorrentListViewModel {
 
     /// Indicates whether any filter is currently applied.
     var hasActiveFilters: Bool {
-        !selectedStatuses.isEmpty || !selectedFolders.isEmpty || !selectedTags.isEmpty || !selectedTrackers.isEmpty
-    }
-
-    /// Unique, sorted folder options derived from loaded torrents' normalized `downloadDir` values.
-    var availableFolders: [TorrentFolderOption] {
-        filterIndex.folders
+        !selectedStatuses.isEmpty || !selectedTags.isEmpty || !selectedTrackers.isEmpty
     }
 
     /// Unique, non-empty, sorted tags collected from all loaded torrents.
@@ -160,6 +184,14 @@ final class TorrentListViewModel {
 
     /// Prepare metadata only when filter inputs change, and sort only when names or order change.
     private func updateDerivedData(previousTorrents: [Torrent]) {
+        let signature = Dictionary(uniqueKeysWithValues: torrents.map {
+            ($0.id, TorrentFolderTree.normalize($0.downloadDir).map(TorrentFolderID.directory) ?? .unknown)
+        })
+        if signature != directorySignature {
+            directorySignature = signature
+            folderTree = TorrentFolderTree(torrents: torrents)
+            currentFolderID = folderTree.nearestExistingAncestor(of: currentFolderID)
+        }
         let sameOrderAndNames = torrents.count == previousTorrents.count && zip(torrents, previousTorrents).allSatisfy {
             $0.id == $1.id && $0.name == $1.name
         }
@@ -172,7 +204,7 @@ final class TorrentListViewModel {
 
         let sameFilterInputs = torrents.count == previousTorrents.count && zip(torrents, previousTorrents).allSatisfy {
             $0.id == $1.id && $0.status == $1.status && $0.errorString == $1.errorString &&
-            $0.downloadDir == $1.downloadDir && $0.labels == $1.labels && $0.trackers == $1.trackers
+            $0.labels == $1.labels && $0.trackers == $1.trackers
         }
         if !sameFilterInputs {
             let updatedIndex = TorrentFilterIndex(torrents: torrents)
@@ -183,12 +215,14 @@ final class TorrentListViewModel {
             pruneStaleFilters()
             isUpdatingFilters = false
         }
+        refreshPendingFolderDeletion()
         updateFilteredTorrents()
     }
 
     /// Materialize the list once per data/selection change; view reads only return the stored result.
     private func updateFilteredTorrents() {
         guard !isUpdatingFilters else { return }
+        if hasActiveSearch { cancelFolderDeletion() }
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         filteredTorrents = sortedTorrentIndices.compactMap { index in
@@ -196,9 +230,6 @@ final class TorrentListViewModel {
             let entry = filterIndex.entries[index]
             let matchesStatus = selectedStatuses.isEmpty || selectedStatuses.contains { $0.matches(torrent) }
             guard matchesStatus else { return nil }
-
-            let matchesFolder = selectedFolders.isEmpty || (entry.folder.map { selectedFolders.contains($0) } ?? false)
-            guard matchesFolder else { return nil }
 
             let matchesTags = selectedTags.isEmpty || !entry.tags.isDisjoint(with: selectedTags)
             guard matchesTags else { return nil }
@@ -209,16 +240,49 @@ final class TorrentListViewModel {
             guard trimmedQuery.isEmpty || torrent.name.localizedCaseInsensitiveContains(trimmedQuery) else { return nil }
             return torrent
         }
+        updateFolderPresentation()
+    }
+
+    func openFolder(_ id: TorrentFolderID) {
+        guard folderTree.node(id) != nil else { return }
+        currentFolderID = id
+        updateFolderPresentation()
+    }
+
+    func matchingTorrentIDs(in folderID: TorrentFolderID) -> Set<Int> {
+        let subtree = folderTree.node(folderID)?.subtreeTorrentIDs ?? []
+        return Set(torrents.lazy.filter { subtree.contains($0.id) && self.filterSelection.matches($0) }.map(\.id))
+    }
+
+    private func updateFolderPresentation() {
+        guard isFolderGroupingEnabled, !hasActiveSearch else {
+            if !folderRows.isEmpty { folderRows = [] }
+            if !folderBreadcrumbs.isEmpty { folderBreadcrumbs = [] }
+            if displayedTorrents != filteredTorrents { displayedTorrents = filteredTorrents }
+            return
+        }
+        let rootID = folderTree.browsingRootID
+        var breadcrumbs = folderTree.breadcrumbs(to: currentFolderID)
+        if !breadcrumbs.contains(where: { $0.id == rootID }) {
+            currentFolderID = rootID
+            breadcrumbs = folderTree.breadcrumbs(to: rootID)
+        }
+        let matchingIDs = Set(filteredTorrents.map(\.id))
+        let nextRows: [TorrentFolderRow] = folderTree.branches(in: currentFolderID).compactMap { branch in
+            let ids = (folderTree.node(branch.id)?.subtreeTorrentIDs ?? []).intersection(matchingIDs)
+            return ids.isEmpty ? nil : .init(id: branch.id, title: branch.title, count: ids.count, targetIDs: ids, generation: serverGeneration)
+        }
+        if folderRows != nextRows { folderRows = nextRows }
+        let nextBreadcrumbs = Array(breadcrumbs.drop(while: { $0.id != rootID }))
+        if folderBreadcrumbs != nextBreadcrumbs { folderBreadcrumbs = nextBreadcrumbs }
+        let direct = folderTree.node(currentFolderID)?.directTorrentIDs ?? []
+        let nextTorrents = filteredTorrents.filter { direct.contains($0.id) }
+        if displayedTorrents != nextTorrents { displayedTorrents = nextTorrents }
     }
 
     /// Returns the number of torrents matching the given status category.
     func count(forStatus status: TorrentStatusCategory) -> Int {
         filterIndex.statusCounts[status, default: 0]
-    }
-
-    /// Returns the number of torrents whose normalized `downloadDir` matches the given folder path.
-    func count(forFolder path: String) -> Int {
-        filterIndex.folderCounts[path, default: 0]
     }
 
     /// Returns the number of torrents containing the given tag.
@@ -236,11 +300,6 @@ final class TorrentListViewModel {
     /// Toggles selection of a status category.
     func toggleStatus(_ status: TorrentStatusCategory) {
         toggle(status, in: &selectedStatuses)
-    }
-
-    /// Toggles selection of a download folder path.
-    func toggleFolder(_ path: String) {
-        toggle(path, in: &selectedFolders)
     }
 
     /// Toggles selection of a tag.
@@ -261,11 +320,10 @@ final class TorrentListViewModel {
         }
     }
 
-    /// Resets all status, folder, tag, and tracker filters.
+    /// Resets all status, tag, and tracker filters.
     func resetFilters() {
         isUpdatingFilters = true
         selectedStatuses.removeAll()
-        selectedFolders.removeAll()
         selectedTags.removeAll()
         selectedTrackers.removeAll()
         isUpdatingFilters = false
@@ -286,13 +344,12 @@ final class TorrentListViewModel {
         }
     }
 
-    /// Removes any selected folders, tags, or trackers that no longer exist on any torrent on the server.
+    /// Removes any selected tags or trackers that no longer exist on any torrent on the server.
     private func pruneStaleFilters() {
-        guard !selectedFolders.isEmpty || !selectedTags.isEmpty || !selectedTrackers.isEmpty else {
+        guard !selectedTags.isEmpty || !selectedTrackers.isEmpty else {
             return
         }
 
-        Self.prune(&selectedFolders, to: Set(filterIndex.folderCounts.keys))
         Self.prune(&selectedTags, to: Set(availableTags))
         Self.prune(&selectedTrackers, to: Set(availableTrackers))
     }
@@ -357,8 +414,9 @@ final class TorrentListViewModel {
 
     /// Refreshes torrents and session stats.
     func refresh() async {
+        let generation = serverGeneration
         isLoading = true
-        defer { isLoading = false }
+        defer { if generation == serverGeneration { isLoading = false } }
         await pollOnce()
     }
 
@@ -368,10 +426,15 @@ final class TorrentListViewModel {
             return
         }
 
+        let generation = serverGeneration
+        pollRevision &+= 1
+        let revision = pollRevision
         do {
             async let fetchedTorrents = client.fetchTorrents()
             async let fetchedStats = client.fetchSessionStats()
             var (newTorrents, newStats) = try await (fetchedTorrents, fetchedStats)
+            guard generation == serverGeneration, !Task.isCancelled, revision >= lastAppliedPollRevision else { return }
+            lastAppliedPollRevision = revision
 
             let now = Date()
             for index in newTorrents.indices {
@@ -406,6 +469,8 @@ final class TorrentListViewModel {
         } catch is CancellationError {
             // Task cancelled, don't set error
         } catch {
+            guard generation == serverGeneration, !Task.isCancelled, revision >= lastAppliedPollRevision else { return }
+            lastAppliedPollRevision = revision
             setConnectionError(error.localizedDescription)
         }
     }
@@ -456,6 +521,14 @@ final class TorrentListViewModel {
 
     /// Resets state when switching to a different active server.
     func resetForNewServer() {
+        standaloneGeneration = UUID()
+        localOperations.reset(for: standaloneGeneration)
+        currentFolderID = .root
+        cancelFolderDeletion()
+        searchQuery = ""
+        torrentToDelete = nil
+        torrentDeletionGeneration = nil
+        showDeleteConfirmation = false
         let wasPolling = isPolling
         stopPolling()
         hasLoadedOnce = false
@@ -476,18 +549,122 @@ final class TorrentListViewModel {
 
     // MARK: - Torrent Actions
 
+    func folderControlAction(for id: TorrentFolderID) -> TorrentFolderControlAction? {
+        guard isFolderGroupingEnabled, !hasActiveSearch else { return nil }
+        let ids = matchingTorrentIDs(in: id)
+        return TorrentFolderControlAction.preferred(for: torrents.filter { ids.contains($0.id) })
+    }
+
+    func isFolderBusy(_ id: TorrentFolderID) -> Bool {
+        (folderTree.node(id)?.subtreeTorrentIDs ?? []).contains { operationRegistry.isBusy($0) }
+    }
+
+    func prepareFolderControl(_ action: TorrentFolderControlAction, in id: TorrentFolderID, targetIDs: Set<Int>, generation: UUID) -> TorrentFolderControlRequest? {
+        guard generation == serverGeneration, id != .root, isFolderGroupingEnabled, !hasActiveSearch,
+              !isFolderBusy(id), let client else { return nil }
+        let ids = targetIDs.intersection(matchingTorrentIDs(in: id))
+        guard !ids.isEmpty else { return nil }
+        return .init(folderID: id, action: action, targetIDs: ids, selection: filterSelection, generation: generation, client: client)
+    }
+
+    func performFolderControl(_ request: TorrentFolderControlRequest) async {
+        guard request.generation == serverGeneration, isFolderGroupingEnabled, !hasActiveSearch,
+              !isFolderBusy(request.folderID) else { return }
+        let subtree = folderTree.node(request.folderID)?.subtreeTorrentIDs ?? []
+        let eligible = Set(torrents.lazy.filter { subtree.contains($0.id) && request.selection.matches($0) }.map(\.id))
+        let ids = request.targetIDs.intersection(eligible)
+        let generation = request.generation
+        let action = request.action
+        let client = request.client
+        let registry = operationRegistry
+        guard let token = registry.acquire(ids: ids, kind: action == .pause ? .stop : .start, generation: generation) else { return }
+        defer { registry.release(token) }
+
+        let timestamp = Date()
+        let updated = torrents.map { torrent in
+            guard ids.contains(torrent.id) else { return torrent }
+            var torrent = torrent
+            let status: TorrentStatus = action == .pause ? .stopped : (torrent.isCompleted ? .seed : .download)
+            pendingStatusByTorrentId[torrent.id] = (status, timestamp)
+            torrent.status = status
+            if action == .pause { torrent.rateDownload = 0; torrent.rateUpload = 0 }
+            return torrent
+        }
+        torrents = updated
+        do {
+            if action == .pause { try await client.stopTorrents(ids: ids.sorted()) }
+            else { try await client.startTorrents(ids: ids.sorted()) }
+            guard generation == serverGeneration else { return }
+            await pollOnce()
+        } catch {
+            guard generation == serverGeneration else { return }
+            for id in ids { pendingStatusByTorrentId.removeValue(forKey: id) }
+            setActionError(error.localizedDescription)
+            await pollOnce()
+        }
+    }
+
+    func requestFolderDeletion(_ id: TorrentFolderID) {
+        guard id != .root, isFolderGroupingEnabled, !hasActiveSearch, !isFolderBusy(id) else { return }
+        let ids = matchingTorrentIDs(in: id)
+        guard !ids.isEmpty else { return }
+        pendingFolderDeletion = .init(
+            id: UUID(), folderID: id, folderTitle: id.path ?? String(localized: "No Folder"),
+            generation: serverGeneration, selection: filterSelection, originalIDs: ids, remainingIDs: ids
+        )
+    }
+
+    func cancelFolderDeletion() { pendingFolderDeletion = nil }
+
+    private func refreshPendingFolderDeletion() {
+        guard var pending = pendingFolderDeletion else { return }
+        guard pending.generation == serverGeneration else { cancelFolderDeletion(); return }
+        let subtree = folderTree.node(pending.folderID)?.subtreeTorrentIDs ?? []
+        let eligible = Set(torrents.lazy.filter { subtree.contains($0.id) && pending.selection.matches($0) }.map(\.id))
+        pending.remainingIDs.formIntersection(eligible)
+        if pending != pendingFolderDeletion { pendingFolderDeletion = pending }
+    }
+
+    func confirmFolderDeletion(deleteLocalData: Bool) async {
+        refreshPendingFolderDeletion()
+        guard isFolderGroupingEnabled, !hasActiveSearch, let pending = pendingFolderDeletion,
+              pending.generation == serverGeneration, !isFolderBusy(pending.folderID), let client else { return }
+        let registry = operationRegistry
+        let ids = pending.remainingIDs
+        guard let token = registry.acquire(ids: ids, kind: .remove, generation: pending.generation) else { return }
+        defer { registry.release(token) }
+        cancelFolderDeletion()
+        do {
+            try await client.removeTorrents(ids: ids.sorted(), deleteLocalData: deleteLocalData)
+            guard pending.generation == serverGeneration else { return }
+            torrents.removeAll { ids.contains($0.id) }
+            await pollOnce()
+            HapticManager.shared.torrentDeleted()
+        } catch {
+            guard pending.generation == serverGeneration else { return }
+            setActionError(error.localizedDescription)
+            await pollOnce()
+        }
+    }
+
     /// Toggles the running/stopped state of a torrent.
-    func toggleTorrentState(torrent: Torrent) async {
+    func toggleTorrentState(torrent: Torrent, expectedGeneration: UUID? = nil) async {
+        guard expectedGeneration == nil || expectedGeneration == serverGeneration else { return }
         if torrent.status.isRunning {
-            await stopTorrent(id: torrent.id)
+            await stopTorrent(id: torrent.id, expectedGeneration: expectedGeneration ?? serverGeneration)
         } else {
-            await startTorrent(id: torrent.id)
+            await startTorrent(id: torrent.id, expectedGeneration: expectedGeneration ?? serverGeneration)
         }
     }
 
     /// Starts a torrent by ID.
-    func startTorrent(id: Int) async {
+    func startTorrent(id: Int, expectedGeneration: UUID? = nil) async {
+        guard expectedGeneration == nil || expectedGeneration == serverGeneration else { return }
         guard let client = client else { return }
+        let generation = serverGeneration
+        let registry = operationRegistry
+        guard let token = registry.acquire(ids: [id], kind: .start, generation: generation) else { return }
+        defer { registry.release(token) }
         let isCompleted = torrents.first(where: { $0.id == id })?.isCompleted ?? false
         let targetStatus: TorrentStatus = isCompleted ? .seed : .download
         pendingStatusByTorrentId[id] = (targetStatus, Date())
@@ -496,8 +673,10 @@ final class TorrentListViewModel {
         }
         do {
             try await client.startTorrents(ids: [id])
+            guard generation == serverGeneration else { return }
             await pollOnce()
         } catch {
+            guard generation == serverGeneration else { return }
             pendingStatusByTorrentId.removeValue(forKey: id)
             setActionError(error.localizedDescription)
             await pollOnce()
@@ -505,8 +684,13 @@ final class TorrentListViewModel {
     }
 
     /// Stops / pauses a torrent by ID.
-    func stopTorrent(id: Int) async {
+    func stopTorrent(id: Int, expectedGeneration: UUID? = nil) async {
+        guard expectedGeneration == nil || expectedGeneration == serverGeneration else { return }
         guard let client = client else { return }
+        let generation = serverGeneration
+        let registry = operationRegistry
+        guard let token = registry.acquire(ids: [id], kind: .stop, generation: generation) else { return }
+        defer { registry.release(token) }
         pendingStatusByTorrentId[id] = (.stopped, Date())
         if let index = torrents.firstIndex(where: { $0.id == id }) {
             var updated = torrents[index]
@@ -517,8 +701,10 @@ final class TorrentListViewModel {
         }
         do {
             try await client.stopTorrents(ids: [id])
+            guard generation == serverGeneration else { return }
             await pollOnce()
         } catch {
+            guard generation == serverGeneration else { return }
             pendingStatusByTorrentId.removeValue(forKey: id)
             setActionError(error.localizedDescription)
             await pollOnce()
@@ -526,10 +712,16 @@ final class TorrentListViewModel {
     }
 
     /// Deletes a torrent, optionally removing downloaded data.
-    func deleteTorrent(id: Int, deleteLocalData: Bool) async {
+    func deleteTorrent(id: Int, deleteLocalData: Bool, expectedGeneration: UUID? = nil) async {
+        guard expectedGeneration == nil || expectedGeneration == serverGeneration else { return }
         guard let client = client else { return }
+        let generation = serverGeneration
+        let registry = operationRegistry
+        guard let token = registry.acquire(ids: [id], kind: .remove, generation: generation) else { return }
+        defer { registry.release(token) }
         do {
             try await client.removeTorrents(ids: [id], deleteLocalData: deleteLocalData)
+            guard generation == serverGeneration else { return }
             torrents.removeAll { $0.id == id }
             if torrentToDelete?.id == id {
                 torrentToDelete = nil
@@ -537,18 +729,22 @@ final class TorrentListViewModel {
             }
             await pollOnce()
         } catch {
+            guard generation == serverGeneration else { return }
             setActionError(error.localizedDescription)
         }
     }
 
     /// Prepares confirmation dialog for deleting the specified torrent.
-    func confirmDelete(for torrent: Torrent) {
+    func confirmDelete(for torrent: Torrent, expectedGeneration: UUID? = nil) {
+        guard expectedGeneration == nil || expectedGeneration == serverGeneration else { return }
         self.torrentToDelete = torrent
+        self.torrentDeletionGeneration = serverGeneration
         self.showDeleteConfirmation = true
     }
 
     /// Renames a torrent (its single file or root folder) and refreshes from the server.
-    func renameTorrent(id: Int, newName: String) async {
+    func renameTorrent(id: Int, newName: String, expectedGeneration: UUID? = nil) async {
+        guard expectedGeneration == nil || expectedGeneration == serverGeneration else { return }
         guard !isAnyRenameInProgress(for: id),
               let torrent = torrents.first(where: { $0.id == id }) else {
             return
@@ -570,26 +766,34 @@ final class TorrentListViewModel {
             return
         }
 
+        let generation = serverGeneration
+        let registry = operationRegistry
+        var localToken: TorrentMutationToken?
         if let environment {
             guard environment.beginRename(torrentId: id, kind: .torrent) else { return }
         } else {
-            guard localRenamingTorrentId == nil else { return }
+            guard localRenamingTorrentId == nil,
+                  let token = registry.acquire(ids: [id], kind: .rename, generation: generation) else { return }
+            localToken = token
             localRenamingTorrentId = id
         }
         defer {
             if let environment {
-                environment.endRename(torrentId: id)
+                environment.endRename(torrentId: id, generation: generation)
             } else {
-                localRenamingTorrentId = nil
+                if let localToken { registry.release(localToken) }
+                if generation == serverGeneration { localRenamingTorrentId = nil }
             }
         }
 
         do {
             try await client.renamePath(torrentId: id, path: torrent.name, name: validName)
+            guard generation == serverGeneration else { return }
             dismissActionError()
             HapticManager.shared.torrentRenamed()
             await pollOnce()
         } catch {
+            guard generation == serverGeneration else { return }
             setActionError(error.localizedDescription)
             HapticManager.shared.notification(.error)
         }

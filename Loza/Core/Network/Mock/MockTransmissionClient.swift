@@ -25,6 +25,20 @@ public final class MockTransmissionClient: TransmissionClientProtocol, @unchecke
         self.shouldFailWithError = shouldFailWithError
     }
 
+    static func folderNavigationSampleTorrents() -> [Torrent] {
+        let linux = "/volume1/Downloads/Linux"
+        return [
+            Torrent(id: 1, name: "Ubuntu Desktop", status: .download, percentDone: 0.4, totalSize: 5_000_000_000, downloadDir: linux + "/Ubuntu", labels: ["Linux"]),
+            Torrent(id: 2, name: "Ubuntu Server", status: .stopped, downloadDir: linux + "/Ubuntu", labels: ["Linux"]),
+            Torrent(id: 3, name: "Fedora Workstation", status: .seed, percentDone: 1, downloadDir: linux + "/Fedora", labels: ["Linux"]),
+            Torrent(id: 4, name: "LibreOffice LTS", status: .stopped, downloadDir: linux + "/Office/LTS", labels: ["Office"]),
+            Torrent(id: 5, name: "LibreOffice Stable", status: .stopped, downloadDir: linux + "/Office/LTS", labels: ["Office"]),
+            Torrent(id: 6, name: "Arch Linux", status: .download, downloadDir: linux),
+            Torrent(id: 7, name: "Ubuntu Archive", status: .seed, percentDone: 1, downloadDir: "/volume2/Archive/Ubuntu"),
+            Torrent(id: 8, name: "Arch installation media", status: .stopped)
+        ]
+    }
+
     public static func defaultSampleTorrents() -> [Torrent] {
         [
             // 1. Ubuntu 24.04 LTS Desktop (downloading, ~75%)

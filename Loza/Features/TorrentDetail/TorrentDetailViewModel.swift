@@ -99,7 +99,17 @@ final class TorrentDetailViewModel {
 
     // MARK: - Dependencies & Polling Configuration
 
-    weak var environment: AppEnvironment?
+    weak var environment: AppEnvironment? {
+        didSet {
+            if boundServerGeneration == nil { boundServerGeneration = environment?.clientUpdateToken }
+        }
+    }
+    private var boundServerGeneration: UUID?
+    private let localOperations = TorrentOperationRegistry()
+    var operationRegistry: TorrentOperationRegistry { environment?.torrentOperations ?? localOperations }
+    private var serverGeneration: UUID { boundServerGeneration ?? localOperations.generation }
+    private var isCurrentServer: Bool { environment.map { $0.clientUpdateToken == serverGeneration } ?? true }
+    var isMutationInProgress: Bool { !isCurrentServer || operationRegistry.isBusy(torrent.id) }
     private var explicitClient: TransmissionClientProtocol?
     var pollingInterval: TimeInterval
 
@@ -140,6 +150,7 @@ final class TorrentDetailViewModel {
         self.torrent = torrent
         self.explicitClient = client
         self.environment = environment
+        self.boundServerGeneration = environment?.clientUpdateToken
         self.availableServerTags = availableServerTags
         self.pollingInterval = pollingInterval
         self.fallbackConnectionErrorMessage = initialConnectionError
@@ -192,6 +203,8 @@ final class TorrentDetailViewModel {
 
     /// Dynamically adds a tag to the torrent with optimistic UI update and error rollback.
     func addTag(_ tag: String) async {
+        guard isCurrentServer else { return }
+        let generation = serverGeneration
         guard let client = client else {
             setActionError("Немає активного сервера")
             return
@@ -212,10 +225,12 @@ final class TorrentDetailViewModel {
 
         do {
             try await client.setTorrentLabels(id: torrent.id, labels: updatedLabels)
+            guard isCurrentServer, generation == serverGeneration else { return }
             pendingLabels = nil
             dismissActionError()
             onTagsChanged?(torrent.id, updatedLabels)
         } catch {
+            guard isCurrentServer, generation == serverGeneration else { return }
             pendingLabels = nil
             torrent.labels = previousLabels
             setActionError(error.localizedDescription)
@@ -224,6 +239,8 @@ final class TorrentDetailViewModel {
 
     /// Dynamically removes a tag from the torrent with optimistic UI update and error rollback.
     func removeTag(_ tag: String) async {
+        guard isCurrentServer else { return }
+        let generation = serverGeneration
         guard let client = client else {
             setActionError("Немає активного сервера")
             return
@@ -238,10 +255,12 @@ final class TorrentDetailViewModel {
 
         do {
             try await client.setTorrentLabels(id: torrent.id, labels: updatedLabels)
+            guard isCurrentServer, generation == serverGeneration else { return }
             pendingLabels = nil
             dismissActionError()
             onTagsChanged?(torrent.id, updatedLabels)
         } catch {
+            guard isCurrentServer, generation == serverGeneration else { return }
             pendingLabels = nil
             torrent.labels = previousLabels
             setActionError(error.localizedDescription)
@@ -259,10 +278,15 @@ final class TorrentDetailViewModel {
 
     /// Starts or resumes the torrent.
     func start() async {
+        guard isCurrentServer else { return }
         guard let client = client else {
             setActionError("Немає активного сервера")
             return
         }
+        let generation = serverGeneration
+        let registry = operationRegistry
+        guard let token = registry.acquire(ids: [torrent.id], kind: .start, generation: generation) else { return }
+        defer { registry.release(token) }
 
         let targetStatus: TorrentStatus = torrent.isCompleted ? .seed : .download
         pendingStatus = targetStatus
@@ -272,8 +296,10 @@ final class TorrentDetailViewModel {
 
         do {
             try await client.startTorrents(ids: [torrent.id])
+            guard isCurrentServer, generation == serverGeneration else { return }
             await refresh()
         } catch {
+            guard isCurrentServer, generation == serverGeneration else { return }
             pendingStatus = nil
             setActionError(error.localizedDescription)
             await refresh()
@@ -282,10 +308,15 @@ final class TorrentDetailViewModel {
 
     /// Stops or pauses the torrent.
     func stop() async {
+        guard isCurrentServer else { return }
         guard let client = client else {
             setActionError("Немає активного сервера")
             return
         }
+        let generation = serverGeneration
+        let registry = operationRegistry
+        guard let token = registry.acquire(ids: [torrent.id], kind: .stop, generation: generation) else { return }
+        defer { registry.release(token) }
 
         pendingStatus = .stopped
         pendingStatusTimestamp = Date()
@@ -296,8 +327,10 @@ final class TorrentDetailViewModel {
 
         do {
             try await client.stopTorrents(ids: [torrent.id])
+            guard isCurrentServer, generation == serverGeneration else { return }
             await refresh()
         } catch {
+            guard isCurrentServer, generation == serverGeneration else { return }
             pendingStatus = nil
             setActionError(error.localizedDescription)
             await refresh()
@@ -306,18 +339,25 @@ final class TorrentDetailViewModel {
 
     /// Deletes the torrent, with an option to remove downloaded local data.
     func delete(deleteLocalData: Bool) async throws {
+        guard isCurrentServer else { throw CancellationError() }
         guard let client = client else {
             let error = TransmissionError.noActiveServer
             setActionError(error.localizedDescription)
             throw error
         }
+        let generation = serverGeneration
+        let registry = operationRegistry
+        guard let token = registry.acquire(ids: [torrent.id], kind: .remove, generation: generation) else { throw CancellationError() }
+        defer { registry.release(token) }
 
         stopPolling()
         do {
             try await client.removeTorrents(ids: [torrent.id], deleteLocalData: deleteLocalData)
+            guard isCurrentServer, generation == serverGeneration else { throw CancellationError() }
             self.isDeleted = true
             dismissActionError()
         } catch {
+            guard isCurrentServer, generation == serverGeneration else { throw CancellationError() }
             setActionError(error.localizedDescription)
             throw error
         }
@@ -325,7 +365,7 @@ final class TorrentDetailViewModel {
 
     /// Applies an externally refreshed torrent snapshot when this view is not actively renaming or deleting.
     func applyExternalTorrent(_ updated: Torrent) {
-        guard updated.id == torrent.id, !isDeleted, !isRenamingAny, updated != torrent else { return }
+        guard isCurrentServer, updated.id == torrent.id, !isDeleted, !isRenamingAny, updated != torrent else { return }
         var merged = updated
         if let pending = pendingLabels {
             merged.labels = pending
@@ -381,10 +421,16 @@ final class TorrentDetailViewModel {
             return
         }
 
+        guard isCurrentServer else { return }
+        let generation = serverGeneration
+        let registry = operationRegistry
+        var localToken: TorrentMutationToken?
         if let environment {
             guard environment.beginRename(torrentId: torrent.id, kind: kind) else { return }
         } else {
-            guard !isRenamingAny else { return }
+            guard !isRenamingAny,
+                  let token = registry.acquire(ids: [torrent.id], kind: .rename, generation: generation) else { return }
+            localToken = token
             switch kind {
             case .torrent:
                 localIsRenamingTorrent = true
@@ -394,8 +440,9 @@ final class TorrentDetailViewModel {
         }
         defer {
             if let environment {
-                environment.endRename(torrentId: torrent.id)
+                environment.endRename(torrentId: torrent.id, generation: generation)
             } else {
+                if let localToken { registry.release(localToken) }
                 switch kind {
                 case .torrent:
                     localIsRenamingTorrent = false
@@ -407,13 +454,16 @@ final class TorrentDetailViewModel {
 
         do {
             try await client.renamePath(torrentId: torrent.id, path: path, name: validName)
+            guard isCurrentServer, generation == serverGeneration else { return }
             dismissActionError()
             HapticManager.shared.torrentRenamed()
             await refresh()
+            guard isCurrentServer, generation == serverGeneration else { return }
             if connectionErrorMessage == nil && actionErrorMessage == nil {
                 onTorrentRenamed?(torrent)
             }
         } catch {
+            guard isCurrentServer, generation == serverGeneration else { return }
             setActionError(error.localizedDescription)
             HapticManager.shared.notification(.error)
         }
@@ -421,13 +471,15 @@ final class TorrentDetailViewModel {
 
     /// Refreshes the torrent details by fetching latest data from the server.
     func refresh() async {
-        guard !isDeleted, let client = client else { return }
+        guard isCurrentServer, !isDeleted, let client = client else { return }
+        let generation = serverGeneration
 
         isLoading = true
         defer { isLoading = false }
 
         do {
             let torrents = try await client.fetchTorrents()
+            guard isCurrentServer, generation == serverGeneration, !Task.isCancelled else { return }
             if var updated = torrents.first(where: { $0.id == torrent.id }) {
                 if let pending = pendingLabels {
                     updated.labels = pending
@@ -456,6 +508,7 @@ final class TorrentDetailViewModel {
         } catch is CancellationError {
             // Task was cancelled, do nothing
         } catch {
+            guard isCurrentServer, generation == serverGeneration, !Task.isCancelled else { return }
             setConnectionError(error.localizedDescription)
         }
     }

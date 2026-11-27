@@ -59,6 +59,11 @@ struct ContentView: View {
             )
         }
         .navigationSplitViewStyle(.balanced)
+        .onChange(of: listViewModel.torrents.map(\.id)) { _, ids in
+            if let selectedTorrentId, !ids.contains(selectedTorrentId) {
+                self.selectedTorrentId = nil
+            }
+        }
         .environment(\.topToastInset, computedTopInset)
         .overlay(alignment: toastPlacement == .top ? .top : .bottom) {
             ErrorToastOverlayView(
@@ -272,7 +277,7 @@ private struct TorrentSplitDetailColumnView: View {
                 availableServerTags: viewModel.availableTags,
                 initialConnectionError: viewModel.connectionErrorMessage,
                 onDeleted: {
-                    self.selectedTorrentId = nil
+                    if self.selectedTorrentId == torrent.id { self.selectedTorrentId = nil }
                 },
                 onTagsChanged: { id, newLabels in
                     viewModel.updateTorrentLabels(id: id, labels: newLabels)

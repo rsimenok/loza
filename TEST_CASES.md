@@ -177,36 +177,35 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
-### `[TC-LST-002]` Toolbar Filter Menu & Multi-Select Statuses
+### `[TC-LST-002]` Filter Popover, Folder Grouping & Multi-Select Statuses
 - **Type / Priority:** `Smoke`
-- **Preconditions:** Connected server with downloading, seeding, paused, and finished torrents.
+- **Preconditions:** A connected server with downloading, seeding, stopped and error torrents.
 - **Steps:**
-  1. Observe the filter button in the navigation bar (`line.3.horizontal.decrease`) directly to the left of the `+` button.
-  2. Tap the filter button: verify a popover appears with `Reset Filters`, `Status`, `Folders` (if available), `Tags` (if available), and `Trackers` (if available), where each item displays its title and counter in parentheses flush-left (e.g. `Downloading (0)`, supporting up to 2 lines for long names), followed by a spacer and a dedicated 18pt trailing slot for checkmarks.
-  3. Tap `Downloading`: verify a primary checkmark appears on the trailing edge (right side) in the dedicated 18pt slot without shifting the title or counter, and only torrents with status `.downloading` appear while the popover remains open.
-  4. Tap `Seeding`: verify both downloading and seeding torrents appear (multi-select OR logic).
-  5. Tap `Reset Filters`: verify all filters clear, the filter popover is automatically dismissed, toolbar icon returns to default `line.3.horizontal.decrease`, and all torrents return.
+  1. Open the existing filter button immediately left of +. Record the popover bounds on the same device and text-size setting.
+  2. Toggle Group by Folders; verify the popover stays open. Toggle it off and on again.
+  3. Select Downloading and Seeding; observe multi-select checkmarks and counters.
+  4. Close the popover by tapping outside it. Open a folder, reopen filters, and tap Reset Filters.
 - **Expected Result:**
-  - Titles with counters in parentheses align flush with the left margin matching section headers (e.g. `Downloading (0)` without awkward blank leading space on unselected rows).
-  - Active filters display checkmarks on the trailing edge without shifting titles or counters horizontally.
-  - When filters are active, toolbar icon is highlighted as `line.3.horizontal.decrease.circle.fill` in accent color.
-  - Selections update instantaneously using local state without blocking network requests.
-  - Tapping `Reset Filters` clears active filters and dismisses the popover.
+  - One compact grouping toggle replaces the old flat Folders multi-select. Status, Tags and Trackers retain OR within each group and AND across groups.
+  - Popover sizing remains minWidth 250, maxWidth 320, maxHeight 400, with the existing compact popover adaptation and scrolling. No toolbar button or mode selector below the navbar is added.
+  - Grouping alone does not activate the filter badge. Selected filter rows keep their fixed trailing checkmark slot and existing title/counter alignment.
+  - Reset dismisses the popover and clears status/tag/tracker selections while preserving grouping, the open folder and any search query.
 
 ---
 
-### `[TC-LST-003]` Pull-to-Search (`.searchable`)
+### `[TC-LST-003]` Native Global Search & Folder Paths on Results
 - **Type / Priority:** `Smoke`
-- **Preconditions:** Connected server with multiple torrents.
+- **Preconditions:** Torrents exist in multiple root branches; grouping is enabled and a nested folder is open.
 - **Steps:**
-  1. Pull down list or tap search bar in drawer.
-  2. Type partial name of an existing torrent (e.g. `Ubuntu`).
-  3. Observe list filtering in real time.
-  4. Tap the `(X)` clear button in search field.
+  1. Activate the native search field and enter a torrent name that also matches a torrent in another root branch.
+  2. Inspect search cards, open a matching torrent detail and navigate back.
+  3. Clear the query using the native clear control. Repeat with a whitespace-only query.
 - **Expected Result:**
-  - Only torrents matching query (case-insensitive) remain visible.
-  - Clearing search field restores the complete list.
-  - Navigating into detail view and back preserves search field accessibility.
+  - Search returns a naturally sorted flat list from the entire active server, narrowed by current statuses/tags/trackers. The starting folder does not limit matches.
+  - Every search card shows normalized downloadDir as secondary text; missing/blank paths show No Folder. Identical leaf folder names remain distinguishable by their paths, and VoiceOver can read the full path.
+  - Folder rows, breadcrumbs and folder bulk actions are absent during search; individual torrent actions remain available. No extra title or description is added below the navbar.
+  - Returning from detail preserves the query and results. Clearing/blanking the query restores the previous folder and grouping; if that real folder disappeared, restore its nearest existing ancestor.
+  - Native search presentation, keyboard and accessibility remain usable after navigation and pull-to-refresh.
 
 ---
 
@@ -235,43 +234,45 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
-### `[TC-LST-006]` Vertical Scroll Indicator Inset & Full Height Viewport
+### `[TC-LST-006]` List Viewport & Section Navigation Insets
 - **Type / Priority:** `Regression`
-- **Preconditions:** Torrent list populated with more torrents than fit on screen.
+- **Preconditions:** Enough torrents/folders to scroll; exercise both flat and folder modes.
 - **Steps:**
-  1. On `TorrentListView`, scroll the list vertically.
-  2. Observe the right-edge vertical scroll indicator and top content inset.
+  1. Scroll the list vertically in both modes.
+  2. Navigate through several folder levels, then activate and clear native search.
 - **Expected Result:**
-  - The list content and vertical scroll indicator start seamlessly at the top navigation bar boundary without any awkward blank space or obsolete filter bar insets.
-  - The scroll indicator moves smoothly from top to bottom across the visible list viewport.
+  - No obsolete filter bar, mode switch, large title/description or custom search inset appears below the navbar.
+  - Folder breadcrumbs belong to the native pinned section header; flat/search modes do not reserve a blank header area.
+  - The vertical scroll indicator and content respect native bar boundaries and the existing connection-toast inset.
 
 ---
 
-### `[TC-LST-007]` Multi-Select Compound Filtering (Status, Folders, Tags & Trackers)
-- **Type / Priority:** `Smoke`
-- **Preconditions:** Active server with torrents having different statuses, download directories, tags, and trackers.
+### `[TC-LST-007]` Compound Filters, Folder Scope & Global Search
+- **Type / Priority:** `Regression`
+- **Preconditions:** Torrents with varied statuses, tags and trackers exist in multiple folders and nested descendants.
 - **Steps:**
-  1. Open the filter menu.
-  2. Check a status (e.g. `Downloading`).
-  3. Check a folder (e.g. `Фільми`), a tag (e.g. `Linux`), and a tracker (e.g. `torrent.ubuntu.com`).
-  4. Dismiss the menu.
+  1. Select two statuses, two tags and one tracker; open a folder.
+  2. Inspect direct torrents, child folders and child counters. Enter a matching search query.
+  3. Clear the query; reset filters.
 - **Expected Result:**
-  - Only torrents matching all selected filter groups (Status AND Folder AND Tag AND Tracker) are displayed.
-  - If multiple statuses, folders, tags, or trackers are checked, OR logic applies within each group.
-  - Navigation bar filter icon displays the active state (`line.3.horizontal.decrease.circle.fill`).
+  - OR applies within status/tag/tracker groups, AND across groups. Ordinary folder browsing additionally scopes to that branch; no hidden legacy folder multi-select remains.
+  - A child count is the number of matching torrents recursively, including descendants; zero-match child rows are hidden. Direct torrents are not duplicated from subfolders.
+  - Global search applies the same filters across all branches. Clearing it returns to the same folder; reset preserves that folder and mode.
 
 ---
 
-### `[TC-LST-008]` Empty Filter Results State & Inline Reset
+### `[TC-LST-008]` Zero Matches, Filter Reset & Preserved Folder Context
 - **Type / Priority:** `Regression`
-- **Preconditions:** Active server with torrents.
+- **Preconditions:** A nested folder exists in the complete server snapshot and can be made empty by filter selection.
 - **Steps:**
-  1. Open filter menu and select filter combinations that yield 0 matches.
-  2. Observe the main list screen.
-  3. Tap the "Reset Filters" button in the empty state view.
+  1. While inside the folder, select filters with no matches there.
+  2. Tap Change Filters, adjust the selection, then repeat and tap Reset Filters.
+  3. Search for a globally absent name; reset status/tag/tracker filters while keeping that query.
 - **Expected Result:**
-  - `ContentUnavailableView` appears showing "No Torrents Found" and "No torrents match the selected filters." with a "Reset Filters" action button.
-  - Tapping "Reset Filters" clears all selected filters and immediately restores the complete torrent list.
+  - Filtered emptiness does not navigate away. The folder empty state explains the selection, keeps ancestor navigation visible, and offers Change Filters opening the same popover.
+  - No zero-target bulk action sends an RPC. Reset restores matching contents in the same folder without clearing grouping or query.
+  - Global zero-search results use the search empty state without folder breadcrumbs. Reset may leave zero results because the query remains; clearing the native query restores folder browsing.
+  - Only disappearance from the complete server tree after actual removal/movement triggers automatic ancestor fallback.
 
 ---
 
@@ -305,37 +306,91 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
 
 ---
 
-### `[TC-LST-011]` Folder Filtering, Leaf Names & Collision Disambiguation
+### `[TC-LST-011]` Folder Tree, Path Identity & Unknown Directories
 - **Type / Priority:** `Regression`
-- **Preconditions:** Active server with torrents in directories such as `/downloads/Фільми`, `/downloads/Фільми/` (trailing slash), `/downloads/Фільми/4K`, `/downloads/Серіали`, and optionally colliding leaf names like `/disk1/Фільми` and `/disk2/Фільми`.
+- **Preconditions:** Controlled fixtures contain /downloads/Linux, /downloads/Linux/, /downloads/Linux/Ubuntu, /downloads/Linux-old, /disk2/Linux, /, nil/blank paths, distinct absolute/relative paths, and byte-distinct canonically equivalent Unicode directory names (NFC and NFD).
 - **Steps:**
-  1. Open the filter popover and inspect the `Folders` section directly below `Status`.
-  2. Verify folder titles and counts (e.g., `Фільми` combines `/downloads/Фільми` and `/downloads/Фільми/`, while `4K` appears separately).
-  3. If colliding leaf folder names exist across different parents, verify parent disambiguation (e.g. `disk1/Фільми`, `disk2/Фільми`).
-  4. Select `Фільми`: verify only torrents directly in `/downloads/Фільми` appear (subfolders such as `4K` and torrents without `downloadDir` are excluded).
-  5. Remove or delete all torrents from the selected folder on the server and allow polling to refresh.
+  1. Enable grouping and inspect roots, normalized counts and unknown-path group.
+  2. Open Linux, its Ubuntu child and a different root with the same leaf name.
+  3. Move/remove the final torrent of the current folder on the server and refresh.
 - **Expected Result:**
-  - `Folders` section is hidden if no torrent has a non-empty `downloadDir`, and sorted naturally by display title.
-  - Trailing slashes are normalized so equivalent paths share one row and count.
-  - Selecting a folder matches exact normalized `downloadDir` only (no automatic subfolder rollup).
-  - Disappearing folders are automatically pruned from `selectedFolders`, clearing the active filter badge if no other filters remain.
+  - Equivalent slash-normalized paths share identity; Linux and Linux-old remain separate, as do identical basename folders under distinct parents. Remote directory identity uses normalized UTF-8 bytes: visually equivalent NFC/NFD names retain separate IDs, counters and destructive targets.
+  - With multiple roots, the initial level shows named root branches without an extra universal / row; torrents stored directly in / appear there as direct torrent cards. A sole known root branch opens automatically at its compressed destination, showing direct torrent cards and children.
+  - Unknown paths remain accessible under No Folder. Absolute and relative trees never merge by basename.
+  - A genuinely removed current node selects the nearest existing ancestor, then root if none remains. A failed fetch does not erase cached folders.
 
 ---
 
-### `[TC-LST-012]` Large Server Filter Presentation & Polling
+### `[TC-LST-012]` Large Server Tree, Popover & Polling Performance
 - **Type / Priority:** `Regression`
-- **Preconditions:** Active server with at least 350 legal demo torrents in 50 distinct download folders, including active transfers. Exercise on the affected iPhone/iOS version as well as a current simulator.
+- **Preconditions:** At least 350 legal torrents in 50 folders, with active transfers.
 - **Steps:**
-  1. After loading the list, repeatedly open and close the filter popover by tapping outside it, without selecting a filter. Repeat while polling updates progress and speeds.
-  2. Scroll through all folder options and verify each counter against the server; equivalent paths with trailing slashes must share a count.
-  3. Select one folder, combine it with a status/tag/tracker filter and search, then clear the search and reset filters.
-  4. With a folder selected, move its last torrent to another folder on the server while moving a different torrent into the selected folder before the next poll.
-  5. Rename a matching torrent and change its labels/directory on the server; allow polling to refresh. Finally remove every torrent in a selected folder and refresh.
+  1. Repeatedly open/close the existing filter popover during polling; toggle grouping and scroll folder rows.
+  2. Verify counts, combine filters/search, rename a matching torrent and reorder/move torrents on the server.
+  3. Exchange torrents between two existing directories in one server snapshot; later remove the final torrent of an open directory.
 - **Expected Result:**
-  - Opening, scrolling and closing remain responsive with no crash; record any remaining UIKit transition crash separately from computational performance results.
-  - Transfer-only updates refresh torrent rows without invalidating the prepared filter options or counters. Counters count torrents, not repeated labels or tracker URLs.
-  - Selection, search and reset update the naturally sorted list immediately; renames, server reordering and metadata changes do not leave cached results stale.
-  - A folder that exists in the final poll snapshot remains selected even if ownership changes between torrents; a genuinely disappeared folder is pruned.
+  - Popover keeps its previous size and remains responsive without crashes. Reading prepared rows/counters does not repeatedly rebuild the path tree.
+  - Transfer-only changes update cards without invalidating prepared folder rows/counts or changing compressed boundaries.
+  - Metadata changes update rows, counters and natural sorting without stale cached results; directories that still exist preserve navigation when ownership of their torrents changes.
+  - Actual disappearance selects an existing ancestor; filter-only emptiness does not.
+
+---
+
+### `[TC-LST-013]` Compressed Single-Child Paths
+- **Type / Priority:** `Regression`
+- **Preconditions:** Fixtures include /volume1/Downloads/Linux with its own torrent and children Ubuntu, Fedora, Office/LTS.
+- **Steps:**
+  1. Inspect root and open volume1/Downloads/Linux.
+  2. Open Office/LTS; change filters and allow transfer/status polling.
+  3. Leave only one known root branch, then restore a second root; also test a sole leaf folder, a neighboring No Folder group, and a torrent stored directly in /.
+- **Expected Result:**
+  - Chains with one child and no direct torrent are one row joined by /. Opening the row reaches its final node.
+  - Compression stops on a direct torrent, multiple children or a leaf. Filters and transfer/status-only changes do not change these boundaries.
+  - A sole known root branch opens automatically at its compressed destination. Its name is the first breadcrumb; there is no extra Folders level or wrapper folder row. A leaf root shows its torrent cards immediately.
+  - Root selection uses the full tree, never filtered matches. A second root, neighboring No Folder group, or direct / torrents preserve the universal root so no content becomes inaccessible. Adding a second root preserves the open folder and exposes universal-root navigation.
+
+---
+
+### `[TC-LST-014]` Breadcrumb Navigation, Long Paths & Empty States
+- **Type / Priority:** `Regression`
+- **Preconditions:** A deeply nested branch with long names; exercise Dynamic Type and VoiceOver.
+- **Steps:**
+  1. Navigate into several displayed levels and tap an earlier breadcrumb or the pinned root control.
+  2. Filter current contents to zero and navigate to an ancestor; open a torrent detail and return.
+  3. Move between a lowercase root name and child names containing uppercase letters; compare header height before entering, inside the child, and after returning.
+- **Expected Result:**
+  - The section header keeps fast ancestor navigation available, including in the filtered-empty state. Combined levels remain one item; long paths scroll horizontally and root stays accessible through its folder icon. The generic Folders text is not shown; the control retains its localized accessibility label.
+  - Current folder is announced appropriately; returning from detail preserves folder/filter/query context.
+  - Breadcrumb items stay packed against the leading edge with consistent gaps: a short root name does not reserve the entire 180-point maximum width. Long root names remain capped and truncated, while descendants scroll horizontally.
+  - The header uses the same 26-point content height at every depth plus 6 points of padding above and below. The content height scales with Dynamic Type and does not change with letter case or the appearance of the descendant scroll view. Navigation does not shift the header or the start of the first row.
+  - There is no extra top content margin below the navigation bar. The header supports accessibility text sizes without changing popover sizing or adding a separate navigation panel. A selected sole root uses readable primary text, not a dimmed disabled button.
+
+---
+
+### `[TC-LST-015]` Folder Preference, Real Disappearance & Server Switching
+- **Type / Priority:** `Regression`
+- **Preconditions:** Two servers with overlapping torrent IDs and different directories.
+- **Steps:**
+  1. Enable grouping, enter a folder and relaunch. Disable/re-enable grouping.
+  2. Switch servers while inside a folder or while a request is in flight. Remove/move all torrents from the current node on the server.
+- **Expected Result:**
+  - Grouping preference persists globally; the open path is not persisted between launches. Explicitly disabling grouping resets the path to root.
+  - Changing server resets folder/query/filter/pending alert state, including single-torrent delete and rename prompts. Old requests cannot overwrite the new server snapshot or errors.
+  - A real missing node falls back to its nearest existing ancestor within the current browsing root; zero matches from filters preserve the node. If only one known root branch remains, it becomes the browsing root automatically; an empty tree returns to the universal root.
+
+---
+
+### `[TC-LST-016]` Global Search Context & Individual Result Actions
+- **Type / Priority:** `Regression`
+- **Preconditions:** Open a nested folder; another root and an unknown-path group contain matching legal torrents.
+- **Steps:**
+  1. Search across roots; inspect full folder paths and No Folder fallback. Apply status/tag/tracker filters.
+  2. Swipe a result to pause, rename or delete; cancel delete. Open detail and return.
+  3. While search is active, remove the saved origin folder on the server, then clear the query.
+- **Expected Result:**
+  - Results are flat and global, with no folder bulk controls or breadcrumb header. Individual delete retains the existing single-torrent confirmation dialog.
+  - The query and filters survive detail/back. Clearing the query restores the origin, or the nearest real ancestor if the origin disappeared.
+  - Whitespace-only queries restore the ordinary selected presentation; reset keeps the query and updates only filter selection.
 
 ---
 
@@ -419,6 +474,49 @@ Welcome to the **Loza** Quality Assurance Test Cases Catalog. This document outl
   - While the `torrent-rename-path` request is in flight, a non-blocking inline `ProgressView` appears next to the status badge on that torrent card (and simultaneously in `TorrentDetailView` toolbar—plus the single file row for 1-file torrents—if opened) and duplicate/conflicting renames for that torrent are disabled across both screens.
   - Upon server confirmation, `torrent.name` updates (renaming the single file for 1-file torrents or root folder for multi-file torrents), success haptic fires, and the list (plus Split View detail if open) refreshes in place.
   - If the server returns an error, the previous name remains intact and a dismissible floating action error toast pill (`Close` button / edge swipe) is displayed without being cleared by background polling.
+
+---
+
+### `[TC-ACT-007]` Folder Batch Pause / Resume by Filtered Majority
+- **Type / Priority:** `Regression`
+- **Preconditions:** A branch has direct/descendant stopped, active and queued torrents, plus hidden filter mismatches.
+- **Steps:**
+  1. Swipe a folder leading edge with majority stopped, majority running, and an equal split. Repeat with filters active.
+  2. Trigger the action, repeat rapidly and poll while the request is delayed. Simulate a server failure.
+- **Expected Result:**
+  - More than half of matching IDs stopped selects Resume All; otherwise Pause All, including 50/50. Queued/checking count as not stopped.
+  - With filters, the label names the matching count and only matching direct/descendant IDs are sent in one batch RPC. Hidden torrents are unchanged.
+  - A tap synchronously captures the visible row target IDs, client and server generation. Queued execution cannot expand that set or switch its server. Repeated/overlapping actions do not duplicate RPCs. Pending status is not reverted by older polls; a status-filtered empty branch retains navigation.
+  - Failure restores authoritative statuses, releases only the operation reservation and shows the existing action error.
+
+---
+
+### `[TC-ACT-008]` Folder Delete Alert, Data Options & Frozen Target Set
+- **Type / Priority:** `Regression`
+- **Preconditions:** A folder has multiple matching torrents and some excluded by filters.
+- **Steps:**
+  1. Swipe left and tap Delete; inspect folder, matching count, descendant wording and both deletion options. Cancel.
+  2. Open again; while alert is visible, add a torrent, move an original target out/back and change another target so it stops matching.
+  3. Confirm Torrents Only; repeat with Torrents and Data; test failure and a zero remaining target set.
+- **Expected Result:**
+  - A full swipe never deletes directly. Native alert provides Delete Torrents Only, Delete Torrents and Data, Cancel; cancel sends no RPC.
+  - New targets never enter the confirmed set; removed/moved/nonmatching IDs can only shrink it and do not re-enter. The already-visible native alert updates its count in place; destructive buttons become disabled when the set is empty or a conflicting operation is active. Zero remaining targets cannot send an empty/all-torrents RPC.
+  - One batch remove carries delete-local-data false/true respectively. Nothing is removed from UI before server success; errors retain/reconcile rows.
+  - Unmatched/new torrents keep the branch in the full tree. An empty real node falls back to an ancestor. Physical deletion of an arbitrary server directory or unrelated files is not implied.
+
+---
+
+### `[TC-ACT-009]` Overlapping Actions, Server Generation & Split View Selection
+- **Type / Priority:** `Regression`
+- **Preconditions:** Use iPad Split View and two servers with the same torrent IDs; delayed/error RPC fixture available.
+- **Steps:**
+  1. Keep a torrent detail visible; start a folder operation covering it and attempt single start/stop/delete and torrent/file rename.
+  2. Reverse the order by starting a single mutation/rename before the folder action.
+  3. Switch server while an old operation/poll is suspended; then release it. Delete a selected torrent through its folder.
+- **Expected Result:**
+  - Conflicting mutations are disabled and guarded at the ViewModel boundary; disjoint operations remain possible.
+  - Completion/release/error of an old-generation operation cannot clear or mutate a new-generation operation with the same IDs. This includes detail tag callbacks, rename callbacks after their refresh await, queued single-torrent prompts and folder actions; a stale detail delete cannot report success or dismiss a new selection.
+  - Confirmed removal clears the stale Split View selection; failed or canceled deletion does not falsely remove it.
 
 ---
 

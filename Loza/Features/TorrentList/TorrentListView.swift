@@ -187,7 +187,8 @@ struct TorrentListView: View {
             TorrentListContentView(
                 viewModel: viewModel,
                 selectedTorrentId: $selectedTorrentId,
-                isPresentingAddTorrent: $isPresentingAddTorrent
+                isPresentingAddTorrent: $isPresentingAddTorrent,
+                isShowingFilters: $isShowingFilters
             )
         }
     }
@@ -280,7 +281,9 @@ private struct TorrentListContentView: View {
     @Bindable var viewModel: TorrentListViewModel
     @Binding var selectedTorrentId: Int?
     @Binding var isPresentingAddTorrent: Bool
+    @Binding var isShowingFilters: Bool
     @State private var renameTarget: RenamePromptTarget?
+    @State private var renameGeneration: UUID?
 
     var body: some View {
         List {
@@ -303,7 +306,20 @@ private struct TorrentListContentView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 }
-            } else if viewModel.filteredTorrents.isEmpty {
+            } else if viewModel.isFolderGroupingEnabled && !viewModel.hasActiveSearch {
+                Section {
+                    folderRowItems
+                    if viewModel.folderRows.isEmpty && viewModel.displayedTorrents.isEmpty {
+                        if viewModel.torrents.isEmpty { emptyFilterView }
+                        else { emptyFolderView }
+                    } else {
+                        torrentRows
+                    }
+                } header: {
+                    TorrentFolderBreadcrumbView(items: viewModel.folderBreadcrumbs) { viewModel.openFolder($0) }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                }
+            } else if viewModel.displayedTorrents.isEmpty {
                 emptyFilterView
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
@@ -311,51 +327,12 @@ private struct TorrentListContentView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             } else {
-                ForEach(viewModel.filteredTorrents) { torrent in
-                    torrentRowItem(for: torrent)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                HapticManager.shared.torrentStateToggled()
-                                Task {
-                                    await viewModel.toggleTorrentState(torrent: torrent)
-                                }
-                            } label: {
-                                Label(
-                                    torrent.status.isRunning ? "Pause" : "Start",
-                                    systemImage: torrent.status.isRunning ? "pause.fill" : "play.fill"
-                                )
-                            }
-                            .tint(torrent.status.isRunning ? .orange : .green)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button {
-                                viewModel.confirmDelete(for: torrent)
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                            .tint(.red)
-
-                            Button {
-                                renameTarget = RenamePromptTarget(
-                                    kind: .torrent,
-                                    torrentId: torrent.id,
-                                    path: torrent.name,
-                                    currentBaseName: torrent.name
-                                )
-                            } label: {
-                                Label("Rename", systemImage: "pencil")
-                            }
-                            .tint(.blue)
-                            .disabled(viewModel.isAnyRenameInProgress(for: torrent.id))
-                        }
-                }
+                torrentRows
             }
         }
         .listStyle(.plain)
-        .contentMargins(.top, topToastInset > 0 ? topToastInset : nil, for: .scrollContent)
+        .environment(\.defaultMinListHeaderHeight, 0)
+        .contentMargins(.top, topToastInset > 0 ? topToastInset : (viewModel.isFolderGroupingEnabled && !viewModel.hasActiveSearch ? 0 : nil), for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
         .transaction { transaction in
@@ -366,23 +343,17 @@ private struct TorrentListContentView: View {
             isPresented: $viewModel.showDeleteConfirmation,
             titleVisibility: .visible
         ) {
-            if let torrent = viewModel.torrentToDelete {
+            if let torrent = viewModel.torrentToDelete, let generation = viewModel.torrentDeletionGeneration {
                 Button("Delete Torrent Only", role: .destructive) {
                     HapticManager.shared.torrentDeleted()
-                    if selectedTorrentId == torrent.id {
-                        selectedTorrentId = nil
-                    }
                     Task {
-                        await viewModel.deleteTorrent(id: torrent.id, deleteLocalData: false)
+                        await viewModel.deleteTorrent(id: torrent.id, deleteLocalData: false, expectedGeneration: generation)
                     }
                 }
                 Button("Delete Torrent and Data", role: .destructive) {
                     HapticManager.shared.torrentDeleted()
-                    if selectedTorrentId == torrent.id {
-                        selectedTorrentId = nil
-                    }
                     Task {
-                        await viewModel.deleteTorrent(id: torrent.id, deleteLocalData: true)
+                        await viewModel.deleteTorrent(id: torrent.id, deleteLocalData: true, expectedGeneration: generation)
                     }
                 }
                 Button("Cancel", role: .cancel) {
@@ -398,11 +369,138 @@ private struct TorrentListContentView: View {
             text: $viewModel.searchQuery,
             prompt: "Search Torrents..."
         )
+        .background {
+            TorrentFolderDeletionAlertPresenter(
+                deletion: viewModel.pendingFolderDeletion,
+                isBusy: viewModel.pendingFolderDeletion.map { viewModel.isFolderBusy($0.folderID) } ?? false,
+                onConfirm: { id, deleteLocalData in
+                    Task {
+                        guard viewModel.pendingFolderDeletion?.id == id else { return }
+                        await viewModel.confirmFolderDeletion(deleteLocalData: deleteLocalData)
+                    }
+                },
+                onCancel: { id in
+                    if viewModel.pendingFolderDeletion?.id == id { viewModel.cancelFolderDeletion() }
+                }
+            )
+            .frame(width: 0, height: 0)
+        }
+        .onChange(of: viewModel.serverGeneration) { _, _ in
+            renameTarget = nil
+            renameGeneration = nil
+        }
         .renameAlert(target: $renameTarget) { target, newName in
+            guard let generation = renameGeneration, generation == viewModel.serverGeneration else { return }
             Task {
-                await viewModel.renameTorrent(id: target.torrentId, newName: newName)
+                await viewModel.renameTorrent(id: target.torrentId, newName: newName, expectedGeneration: generation)
             }
         }
+    }
+
+    private var torrentRows: some View {
+        ForEach(viewModel.displayedTorrents) { torrent in
+            let generation = viewModel.serverGeneration
+            torrentRowItem(for: torrent)
+                .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    Button {
+                        HapticManager.shared.torrentStateToggled()
+                        Task {
+                            await viewModel.toggleTorrentState(torrent: torrent, expectedGeneration: generation)
+                        }
+                    } label: {
+                        Label(
+                            torrent.status.isRunning ? "Pause" : "Start",
+                            systemImage: torrent.status.isRunning ? "pause.fill" : "play.fill"
+                        )
+                    }
+                    .tint(torrent.status.isRunning ? .orange : .green)
+                    .disabled(viewModel.operationRegistry.isBusy(torrent.id))
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button {
+                        viewModel.confirmDelete(for: torrent, expectedGeneration: generation)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .tint(.red)
+                    .disabled(viewModel.operationRegistry.isBusy(torrent.id))
+
+                    Button {
+                        renameGeneration = generation
+                        renameTarget = RenamePromptTarget(
+                            kind: .torrent,
+                            torrentId: torrent.id,
+                            path: torrent.name,
+                            currentBaseName: torrent.name
+                        )
+                    } label: {
+                        Label("Rename", systemImage: "pencil")
+                    }
+                    .tint(.blue)
+                    .disabled(viewModel.isAnyRenameInProgress(for: torrent.id) || viewModel.operationRegistry.isBusy(torrent.id))
+                }
+        }
+    }
+
+    private var folderRowItems: some View {
+        ForEach(viewModel.folderRows) { row in
+            Button { viewModel.openFolder(row.id) } label: {
+                TorrentFolderRowView(row: row, isBusy: viewModel.isFolderBusy(row.id))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(row.id.accessibilityID)
+            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .swipeActions(edge: .leading) {
+                if let action = viewModel.folderControlAction(for: row.id) {
+                    Button {
+                        HapticManager.shared.torrentStateToggled()
+                        guard let request = viewModel.prepareFolderControl(action, in: row.id, targetIDs: row.targetIDs, generation: row.generation) else { return }
+                        Task { await viewModel.performFolderControl(request) }
+                    } label: {
+                        Label(folderControlTitle(action, count: row.count), systemImage: action == .pause ? "pause.fill" : "play.fill")
+                    }
+                    .tint(action == .pause ? .orange : .green)
+                    .disabled(viewModel.isFolderBusy(row.id))
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button {
+                    guard row.generation == viewModel.serverGeneration else { return }
+                    viewModel.requestFolderDeletion(row.id)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .tint(.red)
+                .disabled(viewModel.isFolderBusy(row.id))
+            }
+        }
+    }
+
+    private func folderControlTitle(_ action: TorrentFolderControlAction, count: Int) -> String {
+        if viewModel.hasActiveFilters {
+            return action == .pause ? String(localized: "Pause Matches (\(count))") : String(localized: "Resume Matches (\(count))")
+        }
+        return action == .pause ? String(localized: "Pause All") : String(localized: "Resume All")
+    }
+
+    private var emptyFolderView: some View {
+        ContentUnavailableView {
+            Label("No Torrents Found", systemImage: "folder")
+        } description: {
+            Text("No torrents in this folder match the selected filters.")
+        } actions: {
+            Button("Change Filters") { isShowingFilters = true }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("changeFiltersButton")
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 
     private var isPadOrMac: Bool {
@@ -416,7 +514,9 @@ private struct TorrentListContentView: View {
             TorrentRowView(
                 torrent: torrent,
                 isSelected: selectedTorrentId == torrent.id,
-                isRenaming: isRenaming
+                isRenaming: isRenaming,
+                isBusy: viewModel.operationRegistry.isBusy(torrent.id),
+                showsDownloadDirectory: viewModel.hasActiveSearch
             )
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .onTapGesture {
@@ -432,7 +532,9 @@ private struct TorrentListContentView: View {
                 TorrentRowView(
                     torrent: torrent,
                     isSelected: false,
-                    isRenaming: isRenaming
+                    isRenaming: isRenaming,
+                    isBusy: viewModel.operationRegistry.isBusy(torrent.id),
+                    showsDownloadDirectory: viewModel.hasActiveSearch
                 )
             }
         }

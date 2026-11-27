@@ -113,14 +113,15 @@ final class TorrentListViewModelTests: XCTestCase {
     }
 
     func testTransferUpdatesDoNotInvalidateFilterOptionsOrCounts() {
-        let vm = TorrentListViewModel()
+        let vm = TorrentListViewModel(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        vm.isFolderGroupingEnabled = true
         vm.torrents = makeLargeServerTorrents()
+        vm.openFolder(.directory("/downloads"))
         let invalidated = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
-            _ = vm.availableFolders
+            _ = vm.folderRows
             _ = vm.availableTags
             _ = vm.availableTrackers
-            _ = vm.count(forFolder: "/downloads/folder0")
             _ = vm.count(forStatus: .downloading)
             _ = vm.count(forTag: "Linux")
             _ = vm.count(forTracker: "torrent.ubuntu.com")
@@ -136,41 +137,39 @@ final class TorrentListViewModelTests: XCTestCase {
         vm.torrents = updated
 
         XCTAssertFalse(invalidated.withLock { $0 })
-        XCTAssertEqual(vm.availableFolders.count, 50)
-        XCTAssertEqual(vm.count(forFolder: "/downloads/folder0"), 7)
+        XCTAssertEqual(vm.folderRows.count, 50)
+        XCTAssertEqual(vm.folderRows.first?.count, 7)
         XCTAssertEqual(vm.count(forStatus: .downloading), 350)
         XCTAssertEqual(vm.filteredTorrents.first?.rateDownload, 1_000_000)
     }
 
-    func testPollingPreservesFolderSelectionWhenTorrentsExchangeDirectories() async {
-        let original = [
-            Torrent(id: 1, name: "Ubuntu", downloadDir: "/downloads/Linux"),
-            Torrent(id: 2, name: "LibreOffice", downloadDir: "/downloads/Apps")
-        ]
+    func testPollingPreservesFolderNavigationWhenTorrentsExchangeDirectories() async {
+        let original = [Torrent(id: 1, name: "Ubuntu", downloadDir: "/downloads/Linux"), Torrent(id: 2, name: "LibreOffice", downloadDir: "/downloads/Apps")]
         let client = MockTransmissionClient(initialTorrents: original, simulatedDelayNanoseconds: 0)
-        let vm = TorrentListViewModel(client: client)
+        let vm = TorrentListViewModel(client: client, preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        vm.isFolderGroupingEnabled = true
         await vm.pollOnce()
-        vm.selectedFolders = ["/downloads/Linux"]
-
+        vm.openFolder(.directory("/downloads/Linux"))
         var updated = original
         updated[0].downloadDir = "/downloads/Apps"
         updated[1].downloadDir = "/downloads/Linux"
         client.setTorrents(updated)
         await vm.pollOnce()
-
-        XCTAssertEqual(vm.selectedFolders, ["/downloads/Linux"])
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [2])
-        XCTAssertEqual(vm.count(forFolder: "/downloads/Linux"), 1)
+        XCTAssertEqual(vm.currentFolderID, .directory("/downloads/Linux"))
+        XCTAssertEqual(vm.displayedTorrents.map(\.id), [2])
+        XCTAssertEqual(vm.matchingTorrentIDs(in: .directory("/downloads/Linux")), [2])
     }
 
     func testLargeServerFilterReadPerformance() {
-        let vm = TorrentListViewModel()
+        let vm = TorrentListViewModel(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        vm.isFolderGroupingEnabled = true
         vm.torrents = makeLargeServerTorrents()
+        vm.openFolder(.directory("/downloads"))
         measure {
             var total = 0
             for _ in 0..<10 {
-                for folder in vm.availableFolders {
-                    total += vm.count(forFolder: folder.path)
+                for folder in vm.folderRows {
+                    total += folder.count
                 }
                 for status in TorrentStatusCategory.allCases {
                     total += vm.count(forStatus: status)
@@ -188,9 +187,10 @@ final class TorrentListViewModelTests: XCTestCase {
     }
 
     func testPreparedFilterMetadataRefreshesAfterInPlaceEdits() {
-        let vm = TorrentListViewModel()
+        let vm = TorrentListViewModel(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        vm.isFolderGroupingEnabled = true
         vm.torrents = [Torrent(id: 1, name: "Ubuntu", downloadDir: "/downloads/Linux")]
-        vm.selectedFolders = ["/downloads/Linux"]
+        vm.openFolder(.directory("/downloads/Linux"))
 
         vm.torrents[0] = Torrent(
             id: 1,
@@ -205,12 +205,13 @@ final class TorrentListViewModelTests: XCTestCase {
             labels: ["Linux", "Linux", " Linux ", " "]
         )
 
-        XCTAssertTrue(vm.selectedFolders.isEmpty)
-        XCTAssertEqual(vm.availableFolders, [TorrentFolderOption(path: "/downloads/Distros", title: "Distros")])
+        XCTAssertEqual(vm.currentFolderID, .directory("/downloads/Distros"))
+        XCTAssertTrue(vm.folderRows.isEmpty)
+        XCTAssertEqual(vm.displayedTorrents.map(\.id), [1])
         XCTAssertEqual(vm.availableTags, ["Linux"])
         XCTAssertEqual(vm.availableTrackers, ["torrent.ubuntu.com"])
-        XCTAssertEqual(vm.count(forFolder: "/downloads/Linux"), 0)
-        XCTAssertEqual(vm.count(forFolder: "/downloads/Distros"), 1)
+        XCTAssertTrue(vm.matchingTorrentIDs(in: .directory("/downloads/Linux")).isEmpty)
+        XCTAssertEqual(vm.matchingTorrentIDs(in: .directory("/downloads/Distros")), [1])
         XCTAssertEqual(vm.count(forTag: "Linux"), 1)
         XCTAssertEqual(vm.count(forTag: " Linux "), 1)
         XCTAssertEqual(vm.count(forTracker: "torrent.ubuntu.com"), 1)
@@ -219,7 +220,7 @@ final class TorrentListViewModelTests: XCTestCase {
         XCTAssertEqual(vm.count(forStatus: .paused), 0)
 
         vm.torrents.removeAll()
-        XCTAssertTrue(vm.availableFolders.isEmpty)
+        XCTAssertTrue(vm.folderRows.isEmpty)
         XCTAssertTrue(vm.availableTags.isEmpty)
         XCTAssertTrue(vm.availableTrackers.isEmpty)
         XCTAssertTrue(vm.filteredTorrents.isEmpty)
@@ -228,21 +229,22 @@ final class TorrentListViewModelTests: XCTestCase {
     }
 
     func testCachedResultsFollowLargeServerSelectionsSearchRenamesAndReordering() {
-        let vm = TorrentListViewModel()
+        let vm = TorrentListViewModel(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        vm.isFolderGroupingEnabled = true
         vm.torrents = makeLargeServerTorrents()
-        vm.selectedFolders = ["/downloads/folder0"]
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [0, 50, 100, 150, 200, 250, 300])
+        vm.openFolder(.directory("/downloads/folder0"))
+        XCTAssertEqual(vm.displayedTorrents.map(\.id), [0, 50, 100, 150, 200, 250, 300])
         vm.searchQuery = " Ubuntu 100 "
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [100])
+        XCTAssertEqual(vm.displayedTorrents.map(\.id), [100])
 
         var renamed = vm.torrents[100]
         renamed.name = "Fedora"
         vm.applyRenamedTorrent(renamed)
         XCTAssertTrue(vm.filteredTorrents.isEmpty)
         vm.searchQuery = ""
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [100, 0, 50, 150, 200, 250, 300])
+        XCTAssertEqual(vm.displayedTorrents.map(\.id), [100, 0, 50, 150, 200, 250, 300])
         vm.torrents.reverse()
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [100, 0, 50, 150, 200, 250, 300])
+        XCTAssertEqual(vm.displayedTorrents.map(\.id), [100, 0, 50, 150, 200, 250, 300])
 
         vm.resetFilters()
         XCTAssertEqual(vm.filteredTorrents.count, 350)
@@ -256,7 +258,7 @@ final class TorrentListViewModelTests: XCTestCase {
         let invalidated = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
             _ = vm.filteredTorrents
-            _ = vm.availableFolders
+            _ = vm.folderRows
         } onChange: {
             invalidated.withLock { $0 = true }
         }
@@ -426,101 +428,69 @@ final class TorrentListViewModelTests: XCTestCase {
         XCTAssertEqual(vm.filteredTorrents.count, 1)
     }
 
-    func testFolderOptionsNormalizationAndRootHandling() {
-        XCTAssertEqual(TorrentFolderOption.normalize("/downloads/Фільми/"), "/downloads/Фільми")
-        XCTAssertEqual(TorrentFolderOption.normalize("  /downloads/Фільми///  "), "/downloads/Фільми")
-        XCTAssertEqual(TorrentFolderOption.normalize("/"), "/")
-        XCTAssertEqual(TorrentFolderOption.normalize("///"), "/")
-        XCTAssertNil(TorrentFolderOption.normalize(nil))
-        XCTAssertNil(TorrentFolderOption.normalize("   "))
-
-        let torrents = [
-            Torrent(id: 1, name: "Movie A", downloadDir: "/downloads/Фільми"),
-            Torrent(id: 2, name: "Movie B", downloadDir: "/downloads/Фільми/"),
-            Torrent(id: 3, name: "Root File", downloadDir: "/"),
-            Torrent(id: 4, name: "No Dir", downloadDir: nil),
-            Torrent(id: 5, name: "Blank Dir", downloadDir: "   ")
-        ]
-
-        let options = TorrentFolderOption.options(from: torrents)
-        XCTAssertEqual(options, [
-            TorrentFolderOption(path: "/", title: "/"),
-            TorrentFolderOption(path: "/downloads/Фільми", title: "Фільми")
+    func testFolderTreeNormalizationAndRootHandling() {
+        XCTAssertEqual(TorrentFolderTree.normalize("  /downloads/Фільми///  "), "/downloads/Фільми")
+        XCTAssertEqual(TorrentFolderTree.normalize("///"), "/")
+        XCTAssertNil(TorrentFolderTree.normalize(nil))
+        XCTAssertNil(TorrentFolderTree.normalize("   "))
+        let tree = TorrentFolderTree(torrents: [
+            Torrent(id: 1, name: "Ubuntu", downloadDir: "/downloads/Фільми"),
+            Torrent(id: 2, name: "Fedora", downloadDir: "/downloads/Фільми/"),
+            Torrent(id: 3, name: "Arch", downloadDir: "/"),
+            Torrent(id: 4, name: "LibreOffice"),
+            Torrent(id: 5, name: "Ubuntu Server", downloadDir: "   ")
         ])
+        XCTAssertEqual(tree.node(.root)?.directTorrentIDs, [3])
+        XCTAssertEqual(tree.node(.unknown)?.subtreeTorrentIDs, [4,5])
+        XCTAssertEqual(tree.node(.directory("/downloads/Фільми"))?.directTorrentIDs, [1,2])
     }
 
-    func testFolderOptionsCollisionDisambiguationAndSorting() {
-        let torrents = [
-            Torrent(id: 1, name: "A", downloadDir: "/mnt/a/shared/Фільми"),
-            Torrent(id: 2, name: "B", downloadDir: "/mnt/b/shared/Фільми"),
-            Torrent(id: 3, name: "C", downloadDir: "/downloads/Серіали"),
-            Torrent(id: 4, name: "D", downloadDir: "/downloads/Фільми/4K")
-        ]
-
-        let options = TorrentFolderOption.options(from: torrents)
-        XCTAssertEqual(options, [
-            TorrentFolderOption(path: "/downloads/Фільми/4K", title: "4K"),
-            TorrentFolderOption(path: "/mnt/a/shared/Фільми", title: "a/shared/Фільми"),
-            TorrentFolderOption(path: "/mnt/b/shared/Фільми", title: "b/shared/Фільми"),
-            TorrentFolderOption(path: "/downloads/Серіали", title: "Серіали")
+    func testFolderTreeCollisionDisambiguationAndSorting() {
+        let tree = TorrentFolderTree(torrents: [
+            Torrent(id: 1, name: "Ubuntu", downloadDir: "/mnt/a/shared/Фільми"),
+            Torrent(id: 2, name: "Fedora", downloadDir: "/mnt/b/shared/Фільми"),
+            Torrent(id: 3, name: "Arch", downloadDir: "/downloads/Серіали"),
+            Torrent(id: 4, name: "LibreOffice", downloadDir: "/downloads/Фільми/4K")
         ])
+        XCTAssertEqual(tree.branches(in: .directory("/mnt")).map(\.title), ["a/shared/Фільми", "b/shared/Фільми"])
+        XCTAssertEqual(tree.branches(in: .directory("/downloads")).map(\.title), ["Серіали", "Фільми/4K"])
     }
 
-    func testFilterFoldersSingleMultipleSubfolderAndNil() {
-        let mock = MockTransmissionClient(simulatedDelayNanoseconds: 0)
-        let vm = TorrentListViewModel(client: mock)
+    func testFolderNavigationCombinesStatusAndTagFilters() {
+        let vm = TorrentListViewModel(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        vm.isFolderGroupingEnabled = true
         vm.torrents = [
-            Torrent(id: 1, name: "Alpha Movie", status: .download, downloadDir: "/downloads/Фільми", labels: ["HD"]),
-            Torrent(id: 2, name: "Beta Movie", status: .seed, downloadDir: "/downloads/Фільми/", labels: ["HD"]),
-            Torrent(id: 3, name: "Gamma 4K", status: .download, downloadDir: "/downloads/Фільми/4K", labels: ["HD"]),
-            Torrent(id: 4, name: "Delta Series", status: .download, downloadDir: "/downloads/Серіали", labels: ["TV"]),
-            Torrent(id: 5, name: "Epsilon Nil", status: .download, downloadDir: nil, labels: ["HD"])
+            Torrent(id: 1, name: "Ubuntu", status: .download, downloadDir: "/downloads/Фільми", labels: ["HD"]),
+            Torrent(id: 2, name: "Fedora", status: .seed, downloadDir: "/downloads/Фільми/", labels: ["HD"]),
+            Torrent(id: 3, name: "Arch", status: .download, downloadDir: "/downloads/Фільми/4K", labels: ["HD"]),
+            Torrent(id: 4, name: "LibreOffice", status: .download, downloadDir: "/downloads/Серіали", labels: ["TV"]),
+            Torrent(id: 5, name: "Ubuntu Server", status: .download, labels: ["HD"])
         ]
-
-        XCTAssertEqual(vm.count(forFolder: "/downloads/Фільми"), 2)
-        XCTAssertEqual(vm.count(forFolder: "/downloads/Фільми/4K"), 1)
-        XCTAssertEqual(vm.count(forFolder: "/downloads/Серіали"), 1)
-
-        // Single folder excludes subfolders and nil downloadDir
-        vm.toggleFolder("/downloads/Фільми")
-        XCTAssertTrue(vm.hasActiveFilters)
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [1, 2])
-
-        // Multi-select OR within Folders
-        vm.toggleFolder("/downloads/Серіали")
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [1, 2, 4])
-
-        // Compound AND across Status, Folders, and Tags
+        vm.openFolder(.directory("/downloads/Фільми"))
+        XCTAssertFalse(vm.hasActiveFilters)
+        XCTAssertEqual(Set(vm.displayedTorrents.map(\.id)), [1,2])
+        XCTAssertEqual(vm.matchingTorrentIDs(in: .directory("/downloads/Фільми")), [1,2,3])
         vm.selectedStatuses = [.downloading]
         vm.selectedTags = ["HD"]
-        XCTAssertEqual(vm.filteredTorrents.map(\.id), [1])
-
-        // Reset clears selectedFolders
+        XCTAssertEqual(vm.displayedTorrents.map(\.id), [1])
+        XCTAssertEqual(vm.folderRows.first?.targetIDs, [3])
         vm.resetFilters()
-        XCTAssertTrue(vm.selectedFolders.isEmpty)
+        XCTAssertEqual(vm.currentFolderID, .directory("/downloads/Фільми"))
         XCTAssertFalse(vm.hasActiveFilters)
         XCTAssertEqual(vm.filteredTorrents.count, 5)
     }
 
-    func testPruneStaleFolderFiltersWhenDirectoryDisappears() {
-        let mock = MockTransmissionClient(simulatedDelayNanoseconds: 0)
-        let vm = TorrentListViewModel(client: mock)
-        vm.torrents = [
-            Torrent(id: 1, name: "Movie", downloadDir: "/downloads/Фільми"),
-            Torrent(id: 2, name: "Series", downloadDir: "/downloads/Серіали")
-        ]
-        vm.selectedFolders = ["/downloads/Фільми", "/downloads/Серіали"]
-
-        vm.torrents = [
-            Torrent(id: 2, name: "Series", downloadDir: "/downloads/Серіали")
-        ]
-
-        XCTAssertEqual(vm.selectedFolders, ["/downloads/Серіали"])
-        XCTAssertTrue(vm.hasActiveFilters)
-
-        vm.torrents = []
-        XCTAssertTrue(vm.selectedFolders.isEmpty)
+    func testCurrentFolderMovesToAncestorWhenDirectoryDisappears() {
+        let vm = TorrentListViewModel(preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        vm.isFolderGroupingEnabled = true
+        vm.torrents = [Torrent(id: 1, name: "Ubuntu", downloadDir: "/downloads/Фільми"), Torrent(id: 2, name: "Fedora", downloadDir: "/downloads/Серіали")]
+        vm.openFolder(.directory("/downloads/Фільми"))
+        vm.torrents.removeAll { $0.id == 1 }
+        XCTAssertEqual(vm.currentFolderID, .directory("/downloads/Серіали"))
         XCTAssertFalse(vm.hasActiveFilters)
+        vm.torrents = []
+        XCTAssertEqual(vm.currentFolderID, .root)
+        XCTAssertTrue(vm.folderRows.isEmpty)
     }
 
     func testPruneSkipsCandidateEvaluationWhenSelectionIsEmpty() {

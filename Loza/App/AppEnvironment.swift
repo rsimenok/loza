@@ -23,6 +23,8 @@ final class AppEnvironment {
     private(set) var currentClient: TransmissionClientProtocol?
     private(set) var clientUpdateToken: UUID = UUID()
     private(set) var activeRenames: [Int: ActiveTorrentRename] = [:]
+    let torrentOperations = TorrentOperationRegistry()
+    private var renameTokens: [Int: TorrentMutationToken] = [:]
     var connectionErrorMessage: String?
     var actionErrorMessage: String?
 
@@ -85,6 +87,8 @@ final class AppEnvironment {
             currentClient = nil
         }
         clientUpdateToken = UUID()
+        torrentOperations.reset(for: clientUpdateToken)
+        renameTokens = [:]
     }
 
     /// Returns the active rename operation for the given torrent, if any.
@@ -95,13 +99,17 @@ final class AppEnvironment {
     /// Registers an in-flight rename for a torrent if no other rename is currently running on it.
     @discardableResult
     func beginRename(torrentId: Int, kind: ActiveTorrentRename) -> Bool {
-        guard activeRenames[torrentId] == nil else { return false }
+        guard activeRenames[torrentId] == nil,
+              let token = torrentOperations.acquire(ids: [torrentId], kind: .rename, generation: clientUpdateToken) else { return false }
+        renameTokens[torrentId] = token
         activeRenames[torrentId] = kind
         return true
     }
 
     /// Clears the in-flight rename state for the given torrent.
-    func endRename(torrentId: Int) {
+    func endRename(torrentId: Int, generation: UUID) {
+        guard generation == clientUpdateToken else { return }
+        if let token = renameTokens.removeValue(forKey: torrentId) { torrentOperations.release(token) }
         activeRenames.removeValue(forKey: torrentId)
     }
 

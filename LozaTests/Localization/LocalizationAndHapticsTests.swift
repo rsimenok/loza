@@ -16,6 +16,58 @@ struct LocalizationAndHapticsTests {
 
     // MARK: - String Catalog Integrity Tests
 
+    @Test func testFolderStringsHaveSixTranslationsAndPluralForms() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Loza/Resources/Localization/Localizable.xcstrings")
+        let catalog = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let strings = try #require(catalog["strings"] as? [String: [String: Any]])
+        let plain = ["Group by Folders", "No Folder", "Current Folder", "Change Filters", "Pause All", "Resume All",
+                     "Delete Torrents in Folder?", "Delete Torrents Only", "Delete Torrents and Data",
+                     "No torrents in this folder match the selected filters.", "Only torrents matching the selected filters will be deleted."]
+        let plurals = ["Pause Matches (%lld)", "Resume Matches (%lld)", "%lld torrents in %@, including subfolders."]
+        for key in plain + plurals {
+            let entry = try #require(strings[key], "Missing folder localization: \(key)")
+            let languages = try #require(entry["localizations"] as? [String: [String: Any]])
+            #expect(languages["ru"] == nil)
+            for language in expectedLanguages {
+                let localization = try #require(languages[language], "Missing \(language) for \(key)")
+                if plurals.contains(key) {
+                    let variations = try #require(localization["variations"] as? [String: Any])
+                    let forms = try #require(variations["plural"] as? [String: [String: Any]])
+                    let required = ["uk", "pl"].contains(language) ? ["one", "few", "many", "other"] : ["one", "other"]
+                    for form in required {
+                        let unit = try #require(forms[form]?["stringUnit"] as? [String: String])
+                        #expect(!(unit["value"] ?? "").isEmpty)
+                    }
+                } else {
+                    let unit = try #require(localization["stringUnit"] as? [String: String])
+                    #expect(!(unit["value"] ?? "").isEmpty)
+                }
+            }
+        }
+    }
+
+    @Test func testCompiledFolderDeletionPluralization() throws {
+        let appBundle = Bundle(for: KeychainService.self)
+        let expected: [String: [String]] = [
+            "en": ["1 torrent in /Linux, including subfolders.", "2 torrents in /Linux, including subfolders.", "5 torrents in /Linux, including subfolders."],
+            "uk": ["1 торент у /Linux, включно з підпапками.", "2 торенти у /Linux, включно з підпапками.", "5 торентів у /Linux, включно з підпапками."],
+            "de": ["1 Torrent in /Linux, einschließlich Unterordnern.", "2 Torrents in /Linux, einschließlich Unterordnern.", "5 Torrents in /Linux, einschließlich Unterordnern."],
+            "fr": ["1 torrent dans /Linux, sous-dossiers inclus.", "2 torrents dans /Linux, sous-dossiers inclus.", "5 torrents dans /Linux, sous-dossiers inclus."],
+            "es": ["1 torrent en /Linux, incluidas las subcarpetas.", "2 torrents en /Linux, incluidas las subcarpetas.", "5 torrents en /Linux, incluidas las subcarpetas."],
+            "pl": ["1 torrent w /Linux, w tym w podfolderach.", "2 torrenty w /Linux, w tym w podfolderach.", "5 torrentów w /Linux, w tym w podfolderach."]
+        ]
+        for language in expectedLanguages {
+            let path = try #require(appBundle.path(forResource: language, ofType: "lproj"))
+            let bundle = try #require(Bundle(path: path))
+            for (index, count) in [1,2,5].enumerated() {
+                let folder = "/Linux"
+                let text = String(localized: "\(count) torrents in \(folder), including subfolders.", bundle: bundle, locale: Locale(identifier: language))
+                #expect(text == expected[language]?[index])
+            }
+        }
+    }
+
     @Test func testLocalizableCatalogIntegrity() throws {
         // Locate Localizable.xcstrings file in workspace
         let bundle = Bundle(for: KeychainService.self)

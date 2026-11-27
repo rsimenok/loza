@@ -147,7 +147,7 @@ final class AppEnvironmentTests: XCTestCase {
 
         // End rename removes entry
         XCTAssertTrue(environment.beginRename(torrentId: 3, kind: .torrent))
-        environment.endRename(torrentId: 3)
+        environment.endRename(torrentId: 3, generation: environment.clientUpdateToken)
         XCTAssertNil(environment.activeRename(for: 3))
     }
 

@@ -86,6 +86,7 @@ struct TorrentDetailView: View {
                     Image(systemName: viewModel.torrent.status.isRunning ? "pause.fill" : "play.fill")
                 }
                 .tint(viewModel.torrent.status.isRunning ? .orange : .green)
+                .disabled(viewModel.isMutationInProgress)
                 .accessibilityLabel(viewModel.torrent.status.isRunning ? String(localized: "Pause") : String(localized: "Start"))
 
                 // Rename Torrent Button
@@ -103,7 +104,7 @@ struct TorrentDetailView: View {
                         Image(systemName: "pencil")
                     }
                 }
-                .disabled(viewModel.isRenamingAny)
+                .disabled(viewModel.isRenamingAny || viewModel.isMutationInProgress)
                 .accessibilityLabel("Rename Torrent")
 
                 // Delete Button
@@ -113,6 +114,7 @@ struct TorrentDetailView: View {
                     Image(systemName: "trash")
                 }
                 .tint(.red)
+                .disabled(viewModel.isMutationInProgress)
                 .accessibilityLabel("Delete Torrent")
                 .confirmationDialog(
                     "Delete Torrent?",
@@ -389,7 +391,7 @@ struct TorrentDetailView: View {
         } label: {
             Label("Rename", systemImage: "pencil")
         }
-        .disabled(viewModel.isRenamingAny)
+        .disabled(viewModel.isRenamingAny || viewModel.isMutationInProgress)
     }
 
     private var informationSection: some View {

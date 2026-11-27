@@ -8,19 +8,26 @@
 import SwiftUI
 
 /// Card representing a single torrent download/upload with real-time metrics.
+@MainActor
 struct TorrentRowView: View {
     let torrent: Torrent
     let isSelected: Bool
     let isRenaming: Bool
+    let isBusy: Bool
+    let showsDownloadDirectory: Bool
 
     init(
         torrent: Torrent,
         isSelected: Bool = false,
-        isRenaming: Bool = false
+        isRenaming: Bool = false,
+        isBusy: Bool = false,
+        showsDownloadDirectory: Bool = false
     ) {
         self.torrent = torrent
         self.isSelected = isSelected
         self.isRenaming = isRenaming
+        self.isBusy = isBusy
+        self.showsDownloadDirectory = showsDownloadDirectory
     }
 
     var body: some View {
@@ -28,7 +35,7 @@ struct TorrentRowView: View {
             // Header: Status badge, inline rename loader & tags
             HStack {
                 statusBadge
-                if isRenaming {
+                if isRenaming || isBusy {
                     ProgressView()
                         .controlSize(.small)
                 }
@@ -43,6 +50,23 @@ struct TorrentRowView: View {
                 .font(.body.weight(.semibold))
                 .lineLimit(2)
                 .foregroundStyle(Color(uiColor: .label))
+
+            if showsDownloadDirectory {
+                if let path = TorrentFolderTree.normalize(torrent.downloadDir) {
+                    Text(verbatim: path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .accessibilityLabel(path)
+                        .accessibilityIdentifier("torrentDirectory:\(torrent.id)")
+                } else {
+                    Text("No Folder")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("torrentDirectory:\(torrent.id)")
+                }
+            }
 
             // Error description (if any)
             if torrent.hasError {

@@ -14,6 +14,7 @@ struct LozaApp: App {
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--uitesting-mock") {
+            UserDefaults.standard.set(false, forKey: TorrentListViewModel.groupingPreferenceKey)
             let suiteName = "com.smnk.loza.uitesting"
             let defaults = UserDefaults(suiteName: suiteName) ?? .standard
             defaults.removePersistentDomain(forName: suiteName)
@@ -28,7 +29,11 @@ struct LozaApp: App {
             try? repo.addServer(secondaryServer, password: nil)
 
             let mockClient = MockTransmissionClient(
-                initialTorrents: MockTransmissionClient.appStoreDemoTorrents(),
+                initialTorrents: ProcessInfo.processInfo.arguments.contains("--uitesting-folders")
+                    ? MockTransmissionClient.folderNavigationSampleTorrents().filter {
+                        !ProcessInfo.processInfo.arguments.contains("--uitesting-single-folder-root") || $0.id <= 6
+                    }
+                    : MockTransmissionClient.appStoreDemoTorrents(),
                 simulatedDelayNanoseconds: 20_000_000
             )
             self._environment = State(wrappedValue: AppEnvironment(
